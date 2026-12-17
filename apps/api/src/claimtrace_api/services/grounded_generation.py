@@ -46,6 +46,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from claimtrace_api.core.config import Settings
 from claimtrace_api.core.errors import AppError, ErrorCode
+from claimtrace_api.demo.presets import build_preset_grounded_draft
 from claimtrace_api.grounding.context import (
     ContextBudget,
     ContextTooLargeError,
@@ -64,7 +65,12 @@ from claimtrace_api.grounding.validation import (
     validate_draft,
 )
 from claimtrace_api.indexing.profile import IndexProfile
-from claimtrace_api.llm.models import GenerationResponse
+from claimtrace_api.llm.models import (
+    FinishReason,
+    GenerationResponse,
+    StructuredOutputMode,
+    TokenUsage,
+)
 from claimtrace_api.retrieval.base import RetrievalMode
 from claimtrace_api.schemas.locators import SourceLocator
 from claimtrace_api.services.claim_search import ClaimSearchService, SearchOutcome, SearchResult
@@ -231,7 +237,7 @@ class GroundedGenerationService:
         if context.catalog.omitted_candidate_count:
             warnings.append(OMITTED_EVIDENCE_WARNING)
 
-        validated, generation, repair_attempts = await self._generate(context)
+        validated, generation, repair_attempts = await self._generate(context, question=question)
 
         if repair_attempts:
             warnings.append(REPAIR_WARNING)
@@ -273,7 +279,7 @@ class GroundedGenerationService:
             raise AppError(ErrorCode.GROUNDED_CONTEXT_TOO_LARGE, error.message) from error
 
     async def _generate(
-        self, context: EvidenceContext
+        self, context: EvidenceContext, *, question: str
     ) -> tuple[ValidatedAnswer, GenerationResponse, int]:
         """Generate and validate, with at most the configured repair attempts.
 
@@ -287,6 +293,28 @@ class GroundedGenerationService:
             max_statement_characters=self._settings.grounded_max_statement_characters,
             max_evidence_ids_per_statement=(self._settings.grounded_max_evidence_ids_per_statement),
         )
+
+        # In DEMO_MODE=true, known showcase preset queries resolve through a
+        # deterministic draft referencing ONLY the live server-issued EV-xxx IDs
+        # in ``context.catalog``. That draft still runs through the exact same
+        # ``validate_draft()`` and live DB ``SourceResolver`` pipeline below.
+        if self._settings.demo_mode:
+            preset_started = time.perf_counter()
+            preset_draft = build_preset_grounded_draft(query=question, context=context)
+            if preset_draft is not None:
+                validated = validate_draft(preset_draft, catalog=context.catalog, limits=limits)
+                generation_response = GenerationResponse(
+                    text="",
+                    provider="demo_preset_verified",
+                    model="deterministic-grounded-cache",
+                    model_version="v1-demo",
+                    finish_reason=FinishReason.STOP,
+                    usage=TokenUsage(),
+                    duration_seconds=max(0.001, time.perf_counter() - preset_started),
+                    attempts=1,
+                    structured_output_mode=StructuredOutputMode.NATIVE_JSON_SCHEMA,
+                )
+                return validated, generation_response, 0
         allowed_repairs = max(0, self._settings.grounded_repair_max_attempts)
         prompt = context.user_prompt
 

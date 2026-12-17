@@ -11,9 +11,9 @@ from __future__ import annotations
 
 from http import HTTPStatus
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from claimtrace_api.api.deps import ClaimSearchServiceDep, SettingsDep
+from claimtrace_api.api.deps import ClaimSearchServiceDep, SettingsDep, enforce_demo_rate_limit
 from claimtrace_api.schemas.errors import ApiErrorResponse
 from claimtrace_api.schemas.locators import SourceLocator
 from claimtrace_api.schemas.retrieval import (
@@ -42,9 +42,11 @@ router = APIRouter(prefix="/search", tags=["search"])
         "resolved against the stored page text it came from."
     ),
     responses={
+        HTTPStatus.TOO_MANY_REQUESTS: {"model": ApiErrorResponse},
         HTTPStatus.SERVICE_UNAVAILABLE: {"model": ApiErrorResponse},
         HTTPStatus.UNPROCESSABLE_ENTITY: {"model": ApiErrorResponse},
     },
+    dependencies=[Depends(enforce_demo_rate_limit)],
 )
 async def search_claims(
     request: ClaimSearchRequest,

@@ -16,9 +16,13 @@ from __future__ import annotations
 
 from http import HTTPStatus
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from claimtrace_api.api.deps import GroundedGenerationServiceDep, SettingsDep
+from claimtrace_api.api.deps import (
+    GroundedGenerationServiceDep,
+    SettingsDep,
+    enforce_demo_rate_limit,
+)
 from claimtrace_api.schemas.errors import ApiErrorResponse
 from claimtrace_api.schemas.grounded import (
     GroundedAnswerRequest,
@@ -56,11 +60,13 @@ router = APIRouter(prefix="/grounded", tags=["grounded"])
         "reaches no legal conclusion of any kind."
     ),
     responses={
+        HTTPStatus.TOO_MANY_REQUESTS: {"model": ApiErrorResponse},
         HTTPStatus.UNPROCESSABLE_ENTITY: {"model": ApiErrorResponse},
         HTTPStatus.SERVICE_UNAVAILABLE: {"model": ApiErrorResponse},
         HTTPStatus.GATEWAY_TIMEOUT: {"model": ApiErrorResponse},
         HTTPStatus.BAD_GATEWAY: {"model": ApiErrorResponse},
     },
+    dependencies=[Depends(enforce_demo_rate_limit)],
 )
 async def grounded_answer(
     request: GroundedAnswerRequest,

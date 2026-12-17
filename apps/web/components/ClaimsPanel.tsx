@@ -35,6 +35,7 @@ export function ClaimsPanel({
   claimSet,
   onOpenSpan,
   activeSpan,
+  readOnly = false,
 }: {
   documentId: string;
   documentCompleted: boolean;
@@ -43,6 +44,7 @@ export function ClaimsPanel({
   // Compared by coordinates only, so a highlight seeded from a search-result
   // deep link marks the matching span exactly as a clicked one does.
   activeSpan: PageHighlight | null;
+  readOnly?: boolean;
 }) {
   const [state, formAction] = useActionState<ParseClaimsState, FormData>(
     parseClaimsAction,
@@ -61,7 +63,11 @@ export function ClaimsPanel({
         )}
       </div>
 
-      {documentCompleted ? (
+      {readOnly ? (
+        <p className="meta" style={{ marginTop: 0 }}>
+          읽기 전용 라이브 데모 모드에서는 사전 파싱된 청구항 구조를 열람할 수 있습니다.
+        </p>
+      ) : documentCompleted ? (
         <form action={formAction} className="upload-form">
           <input type="hidden" name="documentId" value={documentId} />
           <ParseButton hasResult={result !== null} />

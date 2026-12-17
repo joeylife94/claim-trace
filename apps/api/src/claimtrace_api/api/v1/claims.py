@@ -5,9 +5,14 @@ from __future__ import annotations
 import uuid
 from http import HTTPStatus
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, Response
 
-from claimtrace_api.api.deps import ClaimIndexingServiceDep, ClaimParsingServiceDep, SessionDep
+from claimtrace_api.api.deps import (
+    ClaimIndexingServiceDep,
+    ClaimParsingServiceDep,
+    SessionDep,
+    require_writable_mode,
+)
 from claimtrace_api.core.errors import AppError, ErrorCode
 from claimtrace_api.db.models import Claim, ClaimParseResult, Document
 from claimtrace_api.schemas.claims import (
@@ -45,7 +50,12 @@ _ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
         "with status `no_claims_found`; that is an outcome, not an error. "
         "Document ingestion status is never modified by this endpoint."
     ),
-    responses={HTTPStatus.OK: {"model": ClaimSetResponse}, **_ERROR_RESPONSES},
+    responses={
+        HTTPStatus.OK: {"model": ClaimSetResponse},
+        HTTPStatus.FORBIDDEN: {"model": ApiErrorResponse},
+        **_ERROR_RESPONSES,
+    },
+    dependencies=[Depends(require_writable_mode)],
 )
 async def parse_claims(
     document_id: uuid.UUID,
@@ -105,9 +115,11 @@ async def get_claims(
     ),
     responses={
         HTTPStatus.OK: {"model": ClaimIndexRunResponse},
+        HTTPStatus.FORBIDDEN: {"model": ApiErrorResponse},
         HTTPStatus.SERVICE_UNAVAILABLE: {"model": ApiErrorResponse},
         **_ERROR_RESPONSES,
     },
+    dependencies=[Depends(require_writable_mode)],
 )
 async def index_claims(
     document_id: uuid.UUID,

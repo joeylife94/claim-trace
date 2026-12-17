@@ -229,6 +229,17 @@ class Settings(BaseSettings):
     # that for itself.
     grounded_generation_enabled: bool = True
 
+    # --- Commercial read-only demo sandbox (V1-DEMO) ------------------------
+    # When true, mutating endpoints (upload, re-parse, re-index, diagnostic raw
+    # generation) return 403, inference endpoints enforce an IP sliding-window
+    # rate limit, and the 3 documented demo presets resolve through a
+    # deterministic grounded draft that still runs live DB citation validation.
+    # When false (default), the application behaves identically to the standard
+    # on-premise pilot.
+    demo_mode: bool = False
+    demo_rate_limit_max_requests: int = Field(default=30, ge=1)
+    demo_rate_limit_window_seconds: int = Field(default=60, ge=1)
+
     @field_validator(
         "cors_allow_origins",
         "upload_allowed_content_types",

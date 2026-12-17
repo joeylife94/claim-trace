@@ -17,18 +17,14 @@ export function ClaimWorkspace({
   pages,
   claimSet,
   initialHighlight = null,
+  readOnly = false,
 }: {
   documentId: string;
   documentCompleted: boolean;
   pages: DocumentPage[];
   claimSet: ClaimSet | null;
-  /**
-   * A span arriving from outside the page - a search result's source link. It
-   * seeds the viewer so the deep link lands on the right page with the right
-   * range already highlighted, and is then owned by the same state as a span
-   * clicked in the claim list.
-   */
   initialHighlight?: PageHighlight | null;
+  readOnly?: boolean;
 }) {
   const [activeSpan, setActiveSpan] = useState<PageHighlight | null>(initialHighlight);
   const [selectedPage, setSelectedPage] = useState(
@@ -57,6 +53,7 @@ export function ClaimWorkspace({
         claimSet={claimSet}
         onOpenSpan={openSpan}
         activeSpan={activeSpan}
+        readOnly={readOnly}
       />
 
       {pages.length > 0 && (

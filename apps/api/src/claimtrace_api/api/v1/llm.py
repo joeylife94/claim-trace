@@ -20,9 +20,9 @@ from __future__ import annotations
 
 from http import HTTPStatus
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from claimtrace_api.api.deps import LLMServiceDep, SettingsDep
+from claimtrace_api.api.deps import LLMServiceDep, SettingsDep, require_writable_mode
 from claimtrace_api.core.config import Settings
 from claimtrace_api.core.errors import AppError, ErrorCode
 from claimtrace_api.llm.models import GenerationResponse, ProviderMetadata
@@ -119,11 +119,13 @@ async def llm_status(service: LLMServiceDep, settings: SettingsDep) -> LLMStatus
         "and timeout are bounded by configuration."
     ),
     responses={
+        HTTPStatus.FORBIDDEN: {"model": ApiErrorResponse},
         HTTPStatus.NOT_FOUND: {"model": ApiErrorResponse},
         HTTPStatus.BAD_REQUEST: {"model": ApiErrorResponse},
         HTTPStatus.SERVICE_UNAVAILABLE: {"model": ApiErrorResponse},
         HTTPStatus.GATEWAY_TIMEOUT: {"model": ApiErrorResponse},
     },
+    dependencies=[Depends(require_writable_mode)],
 )
 async def diagnostic_generate(
     request: DiagnosticGenerateRequest,
@@ -157,11 +159,13 @@ async def diagnostic_generate(
         "about the model, not a bug in the endpoint."
     ),
     responses={
+        HTTPStatus.FORBIDDEN: {"model": ApiErrorResponse},
         HTTPStatus.NOT_FOUND: {"model": ApiErrorResponse},
         HTTPStatus.UNPROCESSABLE_ENTITY: {"model": ApiErrorResponse},
         HTTPStatus.SERVICE_UNAVAILABLE: {"model": ApiErrorResponse},
         HTTPStatus.NOT_IMPLEMENTED: {"model": ApiErrorResponse},
     },
+    dependencies=[Depends(require_writable_mode)],
 )
 async def diagnostic_structured(
     request: DiagnosticStructuredRequest,

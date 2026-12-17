@@ -9,9 +9,13 @@ from __future__ import annotations
 
 from http import HTTPStatus
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from claimtrace_api.api.deps import ClaimComparisonServiceDep, SettingsDep
+from claimtrace_api.api.deps import (
+    ClaimComparisonServiceDep,
+    SettingsDep,
+    enforce_demo_rate_limit,
+)
 from claimtrace_api.schemas.comparison import (
     ClaimComparisonRequest,
     ClaimComparisonResponse,
@@ -40,10 +44,12 @@ router = APIRouter(prefix="/compare", tags=["comparison"])
     responses={
         HTTPStatus.BAD_REQUEST: {"model": ApiErrorResponse},
         HTTPStatus.NOT_FOUND: {"model": ApiErrorResponse},
+        HTTPStatus.TOO_MANY_REQUESTS: {"model": ApiErrorResponse},
         HTTPStatus.SERVICE_UNAVAILABLE: {"model": ApiErrorResponse},
         HTTPStatus.UNPROCESSABLE_ENTITY: {"model": ApiErrorResponse},
         HTTPStatus.INTERNAL_SERVER_ERROR: {"model": ApiErrorResponse},
     },
+    dependencies=[Depends(enforce_demo_rate_limit)],
 )
 async def compare_claims(
     request: ClaimComparisonRequest,
@@ -60,9 +66,7 @@ async def compare_claims(
     return _comparison_response(outcome, rrf_k=settings.rrf_k)
 
 
-def _comparison_response(
-    outcome: ClaimComparisonOutcome, *, rrf_k: int
-) -> ClaimComparisonResponse:
+def _comparison_response(outcome: ClaimComparisonOutcome, *, rrf_k: int) -> ClaimComparisonResponse:
     profile = outcome.profile
     target = outcome.target
     return ClaimComparisonResponse(

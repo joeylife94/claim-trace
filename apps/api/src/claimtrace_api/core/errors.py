@@ -101,6 +101,12 @@ class ErrorCode(StrEnum):
     #: distinct reference document.
     COMPARISON_INVALID_REQUEST = "comparison_invalid_request"
 
+    # Commercial read-only demo sandbox (V1-DEMO).
+    #: Mutating endpoints are blocked while DEMO_MODE=true.
+    DEMO_MODE_READ_ONLY = "demo_mode_read_only"
+    #: Per-IP burst limit exceeded while DEMO_MODE=true.
+    RATE_LIMIT_EXCEEDED = "rate_limit_exceeded"
+
     # Lookup and internal failures.
     DOCUMENT_NOT_FOUND = "document_not_found"
     STORAGE_FAILURE = "storage_failure"
@@ -161,6 +167,8 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.GROUNDED_GENERATION_UNAVAILABLE: HTTPStatus.SERVICE_UNAVAILABLE,
     ErrorCode.GROUNDED_REPAIR_FAILED: HTTPStatus.BAD_GATEWAY,
     ErrorCode.COMPARISON_INVALID_REQUEST: HTTPStatus.BAD_REQUEST,
+    ErrorCode.DEMO_MODE_READ_ONLY: HTTPStatus.FORBIDDEN,
+    ErrorCode.RATE_LIMIT_EXCEEDED: HTTPStatus.TOO_MANY_REQUESTS,
     ErrorCode.DOCUMENT_NOT_FOUND: HTTPStatus.NOT_FOUND,
     ErrorCode.STORAGE_FAILURE: HTTPStatus.INTERNAL_SERVER_ERROR,
     ErrorCode.INTERNAL_ERROR: HTTPStatus.INTERNAL_SERVER_ERROR,

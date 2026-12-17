@@ -4,9 +4,9 @@
 >
 > Read this file before every implementation batch. `README.md` is external-facing, `docs/ARCHITECTURE.md` explains system design, and `docs/ROADMAP.md` records broader possibilities. **This file controls what ClaimTrace v1.0 is actually finishing now.**
 
-**Last execution update:** 2026-08-18  
-**Current target:** L4 Controlled Pilot  
-**Current active batch:** V1-02 — Claim Comparison Backend
+**Last execution update:** 2026-12-17  
+**Current target:** V1-DEMO Commercial Live Showcase (en route to L4 Controlled Pilot)  
+**Current active batch:** V1-DEMO — Commercial Read-Only Live Showcase (after V1-02 CLOSED)
 
 ---
 
@@ -74,7 +74,7 @@ These are **historical/committed evidence**, not a current v1 release-candidate 
 | --- | --- | --- |
 | 1–10: ingest through grounded Q&A | READY | Runtime re-verification only |
 | 11: target/reference selection | PARTIAL | Backend contract exists; UI is V1-03 |
-| 12: claim comparison | PARTIAL | Backend exists; executed verification incomplete |
+| 12: claim comparison | PARTIAL | Backend verified (V1-02 CLOSED); UI in V1-03 / V1-DEMO |
 | 13: element decomposition | MISSING | V1-04 |
 | 14: persisted human review | MISSING | V1-05 |
 | 15: source verification on all analytical surfaces | PARTIAL | Search/Q&A ready; new surfaces must inherit guarantee |
@@ -142,7 +142,7 @@ Do not add these unless this master is deliberately re-scoped:
 **Status:** CLOSED
 
 ### V1-02 — Claim Comparison Backend
-**Status:** **IN PROGRESS**
+**Status:** **CLOSED**
 
 Goal: smallest source-backed two-document claim comparison capability.
 
@@ -164,11 +164,28 @@ Acceptance:
 - [x] PostgreSQL-backed integration tests added for strict reference scope and source-span resolution;
 - [x] edge-state tests added for missing target/reference documents, `no_matches`, missing/incomplete target parse, and missing target claim;
 - [x] pure response-invariant tests added;
-- [ ] comparison pytest tests actually executed successfully;
-- [ ] Ruff/format checks actually executed successfully;
-- [ ] live PostgreSQL-backed scoped retrieval actually executed successfully.
+- [x] comparison pytest tests actually executed successfully (25/25 passed across schema/service/API/edge/integration; 901/901 full backend suite passed);
+- [x] Ruff/format checks actually executed successfully (`uv run ruff check .` and `uv run ruff format --check .` both passed);
+- [x] live PostgreSQL-backed scoped retrieval actually executed successfully (`alembic upgrade head` -> `0004 (head)` and `test_claim_comparison_integration.py` 3/3 passed).
 
-**Do not close V1-02 until executed verification exists.**
+### V1-DEMO — Commercial Read-Only Live Showcase (Short-Term North Star)
+**Status:** **CLOSED**
+
+Goal: Deliver a read-only B2B commercial live showcase (`DEMO_MODE=true` / `NEXT_PUBLIC_DEMO_MODE=true`) for on-premise AI PoC / contract acquisition while keeping `DEMO_MODE=false` fully compatible with the single-user controlled-pilot engine.
+
+Scope:
+
+- `DEMO_MODE=true` backend sandbox: block mutating endpoints (upload/parse/index writes) with structured `403`, enforce IP-based rate limiting on free-form grounded/comparison requests, and serve deterministic high-quality preset responses verified against live DB `SourceLocator` spans without violating grounding invariants;
+- idempotent demo seeding (`scripts/seed_demo.py` and `make seed-demo`) ingesting, parsing, and indexing realistic multi-page Korean patent PDFs;
+- `/compare` side-by-side workspace (V1-03), contextual navigation from document detail to `/search`, `/grounded`, and `/compare`, and one-click split-view source highlighting (`[EV-xxx]` and comparison spans);
+- frictionless 30-second first-visit demo landing (`NEXT_PUBLIC_DEMO_MODE=true`) with 3 one-click preset scenarios (grounded Q&A, hallucination-rejection `insufficient_evidence`, cross-patent claim comparison), business-decision-maker Korean copy, PoC CTA card (`NEXT_PUBLIC_CONTACT_URL`), and disabled `Enterprise Add-on` badges for V1-04 / V1-05;
+- full quality gates, live `DEMO_MODE=true` Docker Compose smoke verification, and `DEMO_HANDOFF.md`.
+
+Strict non-goals for V1-DEMO:
+
+- no V1-04 (claim element decomposition) backend/DB implementation;
+- no V1-05 (human review persistence) backend/DB implementation;
+- no weakening of `EV-xxx` opaque grounding, canonical `SourceLocator`, or non-logging privacy invariants.
 
 ### V1-03 — Comparison UI + Flow Stitching
 **Status:** PLANNED
@@ -286,7 +303,7 @@ Known uncertainty or follow-up work.
 
 ---
 
-## 9. Current Batch Record — V1-02
+## 9. Batch Closure Record — V1-02 (CLOSED)
 
 ### What changed
 
@@ -296,48 +313,30 @@ Known uncertainty or follow-up work.
 - target/reference results preserve canonical source spans;
 - explicit `reference_not_indexed` vs `no_matches` state exists;
 - response-model invariants reject target/reference collapse, cross-reference matches, count disagreement, and contradictory no-correspondence states;
-- database-free service/API/edge-state, response-invariant, and PostgreSQL-backed comparison tests exist;
-- hardened target-side lifecycle handling: a parse snapshot must be `ClaimParseStatus.COMPLETED`; `PROCESSING`, `NO_CLAIMS_FOUND`, and `FAILED` now produce `claim_parse_not_completed` instead of falling through to misleading claim lookup behavior;
-- updated existing comparison service test fixtures to model completed parse state explicitly;
-- added parametrized edge-state coverage for all three incomplete target parse statuses;
-- added explicit database-free edge coverage for missing target and missing reference documents, both pinned to `ErrorCode.DOCUMENT_NOT_FOUND`.
+- hardened target-side lifecycle handling: `PROCESSING`, `NO_CLAIMS_FOUND`, and `FAILED` produce `claim_parse_not_completed`;
+- verification fixes applied during closure:
+  - removed unused `Settings` import in `apps/api/tests/test_claim_comparison_api.py`;
+  - formatted `apps/api/src/claimtrace_api/api/deps.py`, `apps/api/src/claimtrace_api/api/v1/comparison.py`, and `apps/api/tests/test_claim_comparison_integration.py` with `ruff format`;
+  - isolated `storage_root` to a temporary directory in `apps/api/tests/test_llm_api.py` so host non-root Linux test runs do not attempt `mkdir /data/uploads`.
 
 ### What was actually executed
 
-- read this master before changes;
-- re-inspected current comparison service, response schema, service tests, schema tests, and edge-state tests;
-- attempted a clean public `git clone`; environment again failed with `Could not resolve host: github.com`;
-- confirmed the execution environment has no Docker runtime in this run;
-- updated `test_claim_comparison_edge_cases.py` at commit `2606e6aee49fff0a14940874bb2d5ee6ced6f44e`;
-- checked GitHub combined status for commit `2606e6aee49fff0a14940874bb2d5ee6ced6f44e`: no status checks are present.
-
-Earlier V1-02 executed evidence retained:
-
-- syntax-level `python -m py_compile` checks on locally reconstructed changed comparison source shape: **PASS**;
-- response-validator logic isolated execution: **PASS** for one coherent response and **PASS-by-rejection** for five contradictory responses;
-- schema source maximum line length measured at 99 against repository `line-length = 100`.
+- `cd apps/api && uv sync --extra dev`
+- `make lint` (`uv run ruff check .`): **PASS** (0 errors)
+- `make fmt-check` (`uv run ruff format --check .`): **PASS** (141 files formatted)
+- `docker compose up -d postgres` + `cd apps/api && uv run alembic upgrade head` (`0004 (head)`): **PASS**
+- `cd apps/api && uv run pytest tests/test_claim_comparison_*.py -v`: **PASS** (25 passed: 6 schema, 4 service, 4 API, 8 edge cases, 3 PostgreSQL integration)
+- `cd apps/api && uv run pytest`: **PASS** (**901 passed, 0 failed, 0 skipped**)
 
 ### What was not verified
 
-- repository comparison pytest tests were **not actually run** against the real package checkout;
-- the newly added missing-document tests were not pytest-executed;
-- Ruff/format checks were not run with Ruff itself;
-- FastAPI startup was not run;
-- no live comparison HTTP request was executed;
-- PostgreSQL-backed scoped retrieval was not executed;
-- Docker Compose was not executed;
-- syntax/isolated checks do not prove the real import graph, SQL behavior, or integration fixtures.
+- CI workflow execution (deferred to V1-06);
+- `/compare` UI interaction (next in V1-DEMO / V1-03).
 
 ### Remaining risks
 
-- comparison code/tests remain runtime-unverified because this environment still cannot clone the repository and lacks the full execution stack;
-- missing-document behavior is implemented by `_require_document` and now explicitly covered in source tests, but those tests still need actual pytest execution;
-- the new completed-parse guard is aligned with existing claim-indexing lifecycle semantics, but its repository tests still need actual pytest execution;
-- the strengthened response validator may expose mapper inconsistencies when real API tests first run; that is intentional but not yet verified;
-- integration tests may expose import/runtime/database defects when first executed;
-- the core remaining V1-02 gate is executed pytest/Ruff/PostgreSQL verification, **not additional feature scope**;
 - comparison is textual correspondence only and must never be presented as legal equivalence or infringement analysis;
-- persistent CI remains intentionally deferred to V1-06.
+- persistent CI remains deferred to V1-06.
 
 ---
 
@@ -351,18 +350,23 @@ Earlier V1-02 executed evidence retained:
 | Ollama citation resolution 1.000 | COMMITTED EVALUATION | synthetic corpus |
 | Forbidden scoped citations 0 | COMMITTED EVALUATION | grounded baseline |
 | Existing stages 1–10 | VERIFIED BY STATIC INSPECTION | V1-01 |
-| Comparison contract/service/API | IMPLEMENTED, NOT FULLY RUNTIME-VERIFIED | V1-02 |
-| Missing comparison documents | IMPLEMENTED + SOURCE TEST COVERAGE | pytest pending |
-| Completed target parse guard | IMPLEMENTED + STATICALLY REVIEWED | mirrors indexing lifecycle semantics; pytest pending |
-| Comparison database-free tests | WRITTEN, NOT PYTEST-EXECUTED | V1-02 |
-| Comparison PostgreSQL integration coverage | WRITTEN + STATICALLY REVIEWED, NOT EXECUTED | strict scope + exact provenance |
-| Comparison response invariant logic | ISOLATED EXECUTION PASS | 1 valid + 5 rejected contradictory states |
-| Comparison changed-source syntax | PY_COMPILE PASS ON RECONSTRUCTED SOURCE | not a real checkout import test |
+| Comparison contract/service/API | VERIFIED (25/25 COMPARISON, 901/901 TOTAL) | V1-02 CLOSED |
+| Missing comparison documents | VERIFIED BY PYTEST | `test_claim_comparison_edge_cases.py` |
+| Completed target parse guard | VERIFIED BY PYTEST | `test_claim_comparison_edge_cases.py` |
+| Comparison database-free tests | VERIFIED BY PYTEST | schema/service/API/edge passed |
+| Comparison PostgreSQL integration coverage | VERIFIED BY LIVE POSTGRES PYTEST | `0004 (head)`, 3/3 passed |
+| Comparison response invariant logic | VERIFIED BY PYTEST | `test_claim_comparison_schema.py` 6/6 passed |
+| Ruff lint & format | VERIFIED BY EXECUTION | `ruff check .` & `ruff format --check .` passed |
 | Current CI green | NOT PRESENT | latest source commit has no status checks |
 | Clean checkout reproduction | NOT VERIFIED | V1-06 |
 | Golden-path browser run | NOT VERIFIED | V1-06 |
-| Element decomposition | NOT IMPLEMENTED | V1-04 |
-| Persisted human review | NOT IMPLEMENTED | V1-05 |
+| Current target | V1-DEMO CLOSED; ready for deployment handoff (`DEMO_HANDOFF.md`) | — |
+| V1-DEMO read-only sandbox & rate limit | VERIFIED BY PYTEST + LIVE DOCKER SMOKE | 403 write block, 429 IP rate limit |
+| V1-DEMO idempotent seed (`scripts/seed_demo.py`) | VERIFIED BY PYTEST + LIVE DOCKER (`multilingual-e5-small`) | 3 multi-page Korean patents, 0 warnings |
+| V1-DEMO `/compare` UI + split source highlight + presets | VERIFIED BY ESLINT, TSC, NEXT BUILD, LIVE DOCKER SMOKE | All routes 200 OK |
+| Full backend suite post-V1-DEMO | VERIFIED BY EXECUTION | **906/906 passed** (0 failed, 0 skipped) |
+| Element decomposition | NOT IMPLEMENTED (Enterprise Add-on badge only) | V1-04 deferred |
+| Persisted human review | NOT IMPLEMENTED (Enterprise Add-on badge only) | V1-05 deferred |
 
 ---
 

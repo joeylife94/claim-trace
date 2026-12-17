@@ -8,17 +8,6 @@ import {
 } from "@/lib/grounded";
 import { RETRIEVAL_MODES, type RetrievalMode } from "@/lib/search";
 
-/**
- * Ask one grounded question.
- *
- * The bounds checked here mirror the API's, which is the real enforcement point:
- * these exist so a mistyped question produces an immediate, specific message
- * rather than a round trip that comes back as a generic 422.
- *
- * This module exports only async functions - a `"use server"` file may not
- * export anything else, so the state type and its initial value live in
- * `lib/action-state`.
- */
 export async function askGroundedAction(
   _previous: GroundedAnswerState,
   formData: FormData,
@@ -31,12 +20,12 @@ export async function askGroundedAction(
   const echo = { question, mode, documentId, topK };
 
   if (question.trim().length === 0) {
-    return { status: "error", message: "Enter a question.", answer: null, ...echo };
+    return { status: "error", message: "질문을 입력해 주세요.", answer: null, ...echo };
   }
   if (question.length > MAX_QUESTION_LENGTH) {
     return {
       status: "error",
-      message: `Questions are limited to ${MAX_QUESTION_LENGTH} characters.`,
+      message: `질문은 최대 ${MAX_QUESTION_LENGTH}자까지 입력할 수 있습니다.`,
       answer: null,
       ...echo,
     };
@@ -55,12 +44,9 @@ export async function askGroundedAction(
 
   const { answer } = outcome;
 
-  // Insufficient evidence is a successful answer, so it is reported as one.
-  // Rendering it as an error would train a reader to dismiss the most honest
-  // thing this system says.
   const message = answer.insufficient_evidence
-    ? "The retrieved claims do not answer this question."
-    : `${answer.statements.length} supported statement(s), ${answer.evidence.length} cited claim(s).`;
+    ? "문서 근거 부족으로 답변을 보류했습니다. (환각 차단 작동)"
+    : `검증된 문장 ${answer.statements.length}건, 원문 근거 청구항 ${answer.evidence.length}건을 연결했습니다.`;
 
   return { status: "answered", message, answer, ...echo };
 }

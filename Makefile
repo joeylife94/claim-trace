@@ -13,7 +13,7 @@ WEB_DIR := apps/web
         migrate migration revision psql shell-api \
         test test-docker test-unit lint format fmt-check \
         web-install web-lint web-typecheck check clean \
-        eval eval-fake
+        eval eval-fake seed-demo seed-demo-host
 
 ## --- Meta -------------------------------------------------------------------
 
@@ -96,13 +96,19 @@ web-typecheck: ## Type-check the web app (tsc)
 
 check: lint fmt-check test web-lint web-typecheck ## Run every quality gate
 
-## --- Retrieval evaluation ---------------------------------------------------
+## --- Retrieval evaluation & demo seeding ------------------------------------
 
 eval: ## Run the retrieval evaluation with the configured embedding model
 	$(COMPOSE) run --rm api python -m evals.run
 
 eval-fake: ## Same, with the deterministic provider (no model download)
 	$(COMPOSE) run --rm api python -m evals.run --provider fake
+
+seed-demo: ## Idempotently seed demo patents inside the api container (ingest -> parse -> index)
+	$(COMPOSE) run --rm api python /app/scripts/seed_demo.py
+
+seed-demo-host: ## Idempotently seed demo patents from the host virtualenv
+	cd $(API_DIR) && uv run python ../../scripts/seed_demo.py
 
 ## --- Housekeeping -----------------------------------------------------------
 

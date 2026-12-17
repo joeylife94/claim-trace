@@ -108,3 +108,25 @@ export const INITIAL_SEARCH_STATE: SearchClaimsState = {
   documentId: "",
   topK: 10,
 };
+
+export type CompareClaimsState = {
+  status: "idle" | "compared" | "error";
+  message: string;
+  result: import("@/lib/compare").ClaimComparisonResponse | null;
+  targetDocumentId: string;
+  targetClaimNumber: number;
+  referenceDocumentId: string;
+  mode: import("@/lib/search").RetrievalMode;
+  topK: number;
+};
+
+export const INITIAL_COMPARE_STATE: CompareClaimsState = {
+  status: "idle",
+  message: "",
+  result: null,
+  targetDocumentId: "",
+  targetClaimNumber: 1,
+  referenceDocumentId: "",
+  mode: "hybrid",
+  topK: 5,
+};

@@ -6,10 +6,15 @@ import uuid
 from http import HTTPStatus
 from typing import Annotated
 
-from fastapi import APIRouter, File, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from sqlalchemy import func, select
 
-from claimtrace_api.api.deps import IngestionServiceDep, SessionDep, SettingsDep
+from claimtrace_api.api.deps import (
+    IngestionServiceDep,
+    SessionDep,
+    SettingsDep,
+    require_writable_mode,
+)
 from claimtrace_api.core.errors import AppError, ErrorCode
 from claimtrace_api.db.models import Document, DocumentPage
 from claimtrace_api.schemas.documents import (
@@ -45,7 +50,12 @@ _ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
         "Uploading a file whose SHA-256 matches an existing document returns that "
         "document with 200 instead of creating a second copy."
     ),
-    responses={HTTPStatus.OK: {"model": DocumentResponse}, **_ERROR_RESPONSES},
+    responses={
+        HTTPStatus.OK: {"model": DocumentResponse},
+        HTTPStatus.FORBIDDEN: {"model": IngestionErrorResponse},
+        **_ERROR_RESPONSES,
+    },
+    dependencies=[Depends(require_writable_mode)],
 )
 async def upload_document(
     response: Response,

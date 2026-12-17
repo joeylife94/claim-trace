@@ -18,6 +18,7 @@ from claimtrace_api.core.config import Settings, get_settings
 from claimtrace_api.core.errors import AppError
 from claimtrace_api.core.logging import configure_logging
 from claimtrace_api.db.session import create_engine, create_session_factory
+from claimtrace_api.demo.rate_limit import SlidingWindowRateLimiter
 from claimtrace_api.indexing.embeddings.base import EmbeddingProvider
 from claimtrace_api.indexing.embeddings.fake import FakeEmbeddingProvider
 from claimtrace_api.llm.registry import build_llm_provider
@@ -55,12 +56,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # diagnostics endpoints depends on it. Reachability is reported by
     # GET /api/v1/llm/status instead.
     app.state.llm_provider = build_llm_provider(settings)
+    app.state.demo_rate_limiter = SlidingWindowRateLimiter(
+        max_requests=settings.demo_rate_limit_max_requests,
+        window_seconds=settings.demo_rate_limit_window_seconds,
+    )
     logger.info(
         "application started",
         extra={
             "environment": settings.environment,
             "version": settings.app_version,
             "llm_provider": settings.llm_provider,
+            "demo_mode": settings.demo_mode,
         },
     )
     try:

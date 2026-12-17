@@ -28,11 +28,13 @@ export function ClaimIndexPanel({
   documentId,
   canIndex,
   indexRun,
+  readOnly = false,
 }: {
   documentId: string;
   /** False until claim parsing has completed - there is nothing to index before then. */
   canIndex: boolean;
   indexRun: ClaimIndexRun | null;
+  readOnly?: boolean;
 }) {
   const [state, formAction] = useActionState<IndexClaimsState, FormData>(
     indexClaimsAction,
@@ -50,7 +52,11 @@ export function ClaimIndexPanel({
         )}
       </div>
 
-      {canIndex ? (
+      {readOnly ? (
+        <p className="meta" style={{ marginTop: 0 }}>
+          읽기 전용 라이브 데모 모드에서는 사전 색인된 검색 인덱스를 사용합니다.
+        </p>
+      ) : canIndex ? (
         <form action={formAction} className="upload-form">
           <input type="hidden" name="documentId" value={documentId} />
           <IndexButton hasRun={indexRun !== null} />

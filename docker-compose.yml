@@ -99,6 +99,11 @@ services:
       GROUNDED_MAX_OUTPUT_TOKENS: ${GROUNDED_MAX_OUTPUT_TOKENS:-1024}
       GROUNDED_TIMEOUT_SECONDS: ${GROUNDED_TIMEOUT_SECONDS:-150}
       GROUNDED_REPAIR_MAX_ATTEMPTS: ${GROUNDED_REPAIR_MAX_ATTEMPTS:-1}
+      # Commercial read-only live demo sandbox (V1-DEMO). False by default so
+      # existing on-premise pilot behaviour is preserved untouched.
+      DEMO_MODE: ${DEMO_MODE:-false}
+      DEMO_RATE_LIMIT_MAX_REQUESTS: ${DEMO_RATE_LIMIT_MAX_REQUESTS:-30}
+      DEMO_RATE_LIMIT_WINDOW_SECONDS: ${DEMO_RATE_LIMIT_WINDOW_SECONDS:-60}
     # Lets the API reach an Ollama running on the host at
     # host.docker.internal. Docker Desktop provides the name already; this line
     # is what makes the same configuration work on Linux.
@@ -111,6 +116,7 @@ services:
       - ./apps/api/src:/app/src:ro
       - ./apps/api/alembic:/app/alembic:ro
       - ./apps/api/tests:/app/tests:ro
+      - ./scripts:/app/scripts:ro
       # Writable, unlike the other source mounts: `python -m evals.run` writes
       # results.json and REPORT.md back into the repository, which is where they
       # are reviewed and committed from.
@@ -141,6 +147,8 @@ services:
       API_INTERNAL_BASE_URL: ${API_INTERNAL_BASE_URL:-http://api:8000}
       # Fallback, and the value any future browser-side call would use.
       NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+      NEXT_PUBLIC_DEMO_MODE: ${NEXT_PUBLIC_DEMO_MODE:-false}
+      NEXT_PUBLIC_CONTACT_URL: ${NEXT_PUBLIC_CONTACT_URL:-https://problemsolver-jeon.com}
       WATCHPACK_POLLING: "true"
     ports:
       - "${WEB_PORT:-3000}:3000"
@@ -169,8 +177,13 @@ services:
     image: ollama/ollama:latest
     profiles: ["llm"]
     restart: unless-stopped
+    environment:
+      # Bound concurrent memory footprint on a shared CPU host.
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
     ports:
-      - "${OLLAMA_PORT:-11434}:11434"
+      # Loopback only: never expose unauthenticated Ollama outside this host.
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
     volumes:
       # Weights live in a named volume: they are never committed, never baked
       # into an image, and survive `docker compose down`.

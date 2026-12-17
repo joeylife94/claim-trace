@@ -1,11 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { askGroundedAction } from "@/app/grounded/actions";
-import { INITIAL_GROUNDED_STATE, type GroundedAnswerState } from "@/lib/action-state";
+import { EnterpriseAddonBadges } from "@/components/EnterpriseAddonBadges";
+import { SourceInspectorPanel, type SourceSelection } from "@/components/SourceInspectorPanel";
+import type { GroundedAnswerState } from "@/lib/action-state";
 import { claimTypeLabel, dependencyLabel } from "@/lib/claims";
+import { scenarioHref, type DemoScenario } from "@/lib/demo";
 import type { DocumentRecord } from "@/lib/documents";
 import {
   GROUNDED_TOP_K_CHOICES,
@@ -19,135 +22,275 @@ import {
 } from "@/lib/grounded";
 import { RETRIEVAL_MODES, formatRank, formatScore, modeLabel, spanHref } from "@/lib/search";
 
-function AskButton() {
+function AskButton({ demoMode }: { demoMode: boolean }) {
   const { pending } = useFormStatus();
   return (
-    <button type="submit" disabled={pending}>
-      {pending ? "Answering…" : "Ask"}
+    <button type="submit" className="primary-button" disabled={pending}>
+      {pending
+        ? demoMode
+          ? "근거 검증 중…"
+          : "Answering…"
+        : demoMode
+          ? "근거 기반 질의 실행"
+          : "Ask"}
     </button>
   );
 }
 
+function firstSelectionFromAnswer(answer: GroundedAnswer | null): SourceSelection | null {
+  if (!answer || answer.evidence.length === 0) return null;
+  const first = answer.evidence[0];
+  const span = first.source_spans[0];
+  if (!span) return null;
+  return {
+    documentId: span.locator.document_id,
+    documentName: first.document_name,
+    pageNumber: span.locator.page_number,
+    startChar: span.locator.start_char,
+    endChar: span.locator.end_char,
+    badgeLabel: `${first.evidence_id} · 청구항 ${first.claim_number}`,
+    requestKey: 1,
+  };
+}
+
 /**
- * Ask a question and read the answer with its sources.
+ * Evidence-grounded Q&A workspace with live split-pane source highlighting.
  *
- * Not a chat: there is no history, no follow-up, and no memory. One question
- * produces one answer, and the answer is a list of statements each of which
- * carries the evidence it was validated against.
- *
- * The answer is rendered as plain text in ordinary elements. It is never passed
- * to `dangerouslySetInnerHTML` and never through a Markdown renderer, because
- * model output is untrusted text and there is nothing here it needs to format.
+ * Every statement carries server-issued opaque `[EV-xxx]` tags. Clicking any
+ * tag immediately loads the exact document page in the right-hand inspector
+ * and highlights `[start_char, end_char)`. Plain text only — never HTML.
  */
 export function GroundedAnswerPanel({
   documents,
-  initialDocumentId,
+  initialState,
+  demoMode = false,
+  groundedPresets = [],
 }: {
   documents: DocumentRecord[];
-  initialDocumentId: string;
+  initialState: GroundedAnswerState;
+  demoMode?: boolean;
+  groundedPresets?: DemoScenario[];
 }) {
   const [state, formAction] = useActionState<GroundedAnswerState, FormData>(
     askGroundedAction,
-    { ...INITIAL_GROUNDED_STATE, documentId: initialDocumentId },
+    initialState,
   );
 
+  const [manualSelection, setManualSelection] = useState<{
+    answerRef: GroundedAnswer | null;
+    selection: SourceSelection;
+  } | null>(null);
+  const [clickSeq, setClickSeq] = useState(1);
+
+  const selection =
+    manualSelection?.answerRef === state.answer
+      ? manualSelection.selection
+      : firstSelectionFromAnswer(state.answer);
+
+  function openEvidenceSpan(
+    evidence: GroundedEvidence,
+    spanIndex = 0,
+  ) {
+    const span = evidence.source_spans[spanIndex] ?? evidence.source_spans[0];
+    if (!span) return;
+    const nextKey = clickSeq + 1;
+    setClickSeq(nextKey);
+    setManualSelection({
+      answerRef: state.answer,
+      selection: {
+        documentId: span.locator.document_id,
+        documentName: evidence.document_name,
+        pageNumber: span.locator.page_number,
+        startChar: span.locator.start_char,
+        endChar: span.locator.end_char,
+        badgeLabel: `${evidence.evidence_id} · 청구항 ${evidence.claim_number}`,
+        requestKey: nextKey,
+      },
+    });
+  }
+
   return (
-    <>
-      <section className="panel" aria-labelledby="ask-heading">
-        <div className="panel-header">
-          <h2 id="ask-heading">Ask a question</h2>
-        </div>
-
-        <form action={formAction} className="search-form">
-          <label className="search-field">
-            <span>Question</span>
-            <input
-              type="text"
-              name="question"
-              defaultValue={state.question}
-              maxLength={MAX_QUESTION_LENGTH}
-              placeholder="통신부는 어떤 모듈을 포함하는가?"
-              autoComplete="off"
-              required
-            />
-          </label>
-
-          <div className="search-controls">
-            <label className="search-field">
-              <span>Mode</span>
-              <select name="mode" defaultValue={state.mode}>
-                {RETRIEVAL_MODES.map((mode) => (
-                  <option key={mode} value={mode}>
-                    {mode}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="search-field">
-              <span>Document</span>
-              <select name="documentId" defaultValue={state.documentId}>
-                <option value="">All documents</option>
-                {documents.map((document) => (
-                  <option key={document.id} value={document.id}>
-                    {document.original_filename}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="search-field">
-              <span>Evidence</span>
-              <select name="topK" defaultValue={String(state.topK)}>
-                {GROUNDED_TOP_K_CHOICES.map((choice) => (
-                  <option key={choice} value={choice}>
-                    {choice}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <AskButton />
-          </div>
-        </form>
-
-        {state.status !== "idle" && (
-          <p
-            className="notice"
-            data-tone={
-              state.status === "error"
-                ? "error"
-                : state.answer?.insufficient_evidence
-                  ? "warn"
-                  : "success"
-            }
-            role="status"
-          >
-            {state.message}
-          </p>
+    <div className="workspace-split">
+      <div className="workspace-main">
+        {demoMode && groundedPresets.length > 0 && (
+          <section className="panel" aria-labelledby="preset-strip-heading">
+            <div className="panel-header">
+              <h2 id="preset-strip-heading">원클릭 체험 시나리오</h2>
+              <span className="badge" data-tone="ok">
+                검증된 즉시 실행
+              </span>
+            </div>
+            <div className="preset-pill-row">
+              {groundedPresets.map((scenario) => (
+                <Link
+                  key={scenario.id}
+                  href={scenarioHref(scenario)}
+                  className="preset-pill"
+                  data-active={scenario.query === state.question}
+                >
+                  <strong>{scenario.badge}</strong>
+                  <span>{scenario.title}</span>
+                </Link>
+              ))}
+            </div>
+          </section>
         )}
-      </section>
 
-      {state.answer && <AnswerPanels answer={state.answer} />}
-    </>
+        <section className="panel" aria-labelledby="ask-heading">
+          <div className="panel-header">
+            <h2 id="ask-heading">{demoMode ? "근거 기반 질의" : "Ask a question"}</h2>
+            {demoMode && (
+              <span className="badge" data-tone="ok">
+                환각 0% 구조 검증
+              </span>
+            )}
+          </div>
+
+          <form action={formAction} className="search-form">
+            <label className="search-field">
+              <span>{demoMode ? "질문 내용" : "Question"}</span>
+              <input
+                type="text"
+                name="question"
+                key={state.question}
+                defaultValue={state.question}
+                maxLength={MAX_QUESTION_LENGTH}
+                placeholder="예: 배터리 열폭주 예방 시스템에서 이상 발열 시 어떤 냉각 동작을 수행하나요?"
+                autoComplete="off"
+                required
+              />
+            </label>
+
+            <div className="search-controls">
+              <label className="search-field field-compact">
+                <span>{demoMode ? "검색 방식" : "Mode"}</span>
+                <select name="mode" defaultValue={state.mode}>
+                  {RETRIEVAL_MODES.map((mode) => (
+                    <option key={mode} value={mode}>
+                      {mode}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="search-field">
+                <span>{demoMode ? "대상 문서" : "Document"}</span>
+                <select name="documentId" defaultValue={state.documentId}>
+                  <option value="">{demoMode ? "전체 탑재 문서" : "All documents"}</option>
+                  {documents.map((document) => (
+                    <option key={document.id} value={document.id}>
+                      {document.original_filename}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="search-field field-compact">
+                <span>{demoMode ? "참고 근거 수" : "Evidence"}</span>
+                <select name="topK" defaultValue={String(state.topK)}>
+                  {GROUNDED_TOP_K_CHOICES.map((choice) => (
+                    <option key={choice} value={choice}>
+                      {choice}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <AskButton demoMode={demoMode} />
+            </div>
+          </form>
+
+          {state.status !== "idle" && (
+            <p
+              className="notice"
+              data-tone={
+                state.status === "error"
+                  ? "error"
+                  : state.answer?.insufficient_evidence
+                    ? "warn"
+                    : "success"
+              }
+              role="status"
+            >
+              {state.message}
+            </p>
+          )}
+        </section>
+
+        {state.answer && (
+          <AnswerPanels
+            answer={state.answer}
+            demoMode={demoMode}
+            selection={selection}
+            onSelectEvidence={openEvidenceSpan}
+          />
+        )}
+
+        {demoMode && (
+          <section className="panel" aria-label="확장 기능 안내">
+            <div className="panel-header">
+              <h2>엔터프라이즈 확장 기능</h2>
+            </div>
+            <EnterpriseAddonBadges compact />
+          </section>
+        )}
+      </div>
+
+      <SourceInspectorPanel
+        selection={selection}
+        emptyHint="답변 문장의 [EV-xxx] 근거 태그를 클릭하면 해당 특허 원문 페이지로 즉시 스크롤되고 정확한 근거 문장이 하이라이트됩니다."
+      />
+    </div>
   );
 }
 
-function AnswerPanels({ answer }: { answer: GroundedAnswer }) {
+function AnswerPanels({
+  answer,
+  demoMode,
+  selection,
+  onSelectEvidence,
+}: {
+  answer: GroundedAnswer;
+  demoMode: boolean;
+  selection: SourceSelection | null;
+  onSelectEvidence: (evidence: GroundedEvidence, spanIndex?: number) => void;
+}) {
   return (
     <>
       <section className="panel" aria-labelledby="answer-heading">
         <div className="panel-header">
-          <h2 id="answer-heading">Answer</h2>
-          {answer.insufficient_evidence && (
+          <h2 id="answer-heading">
+            {demoMode ? "검증된 답변 결과" : "Answer"}
+          </h2>
+          {answer.insufficient_evidence ? (
             <span className="badge" data-tone="warn">
-              {insufficientReasonLabel(answer.insufficient_reason)}
+              {demoMode
+                ? "환각 차단 · 근거 부족 (insufficient_evidence)"
+                : insufficientReasonLabel(answer.insufficient_reason)}
+            </span>
+          ) : (
+            <span className="badge" data-tone="ok">
+              {demoMode ? "모든 문장 원문 근거 검증 통과" : "Citations verified"}
             </span>
           )}
         </div>
 
         {answer.insufficient_evidence && (
-          <p className="grounded-limitation">{limitationSentence(answer)}</p>
+          <div className="hallucination-guard-box" role="region" aria-label="환각 차단 안내">
+            <p className="hallucination-guard-title">
+              {demoMode
+                ? "환각 차단 작동 — 문서에 없는 내용은 추측하지 않습니다"
+                : "Insufficient evidence"}
+            </p>
+            <p className="grounded-limitation">{limitationSentence(answer)}</p>
+            {demoMode && (
+              <p className="meta" style={{ marginTop: "0.4rem" }}>
+                ClaimTrace는 서버가 발급한 원문 근거(<code>EV-xxx</code>)에 직접 연결되지 않는 문장은
+                출력 단계에서 원천 차단합니다. 일반 LLM처럼 그럴듯한 수치를 지어내는 대신 근거 부족을
+                명시적으로 반환합니다.
+              </p>
+            )}
+          </div>
         )}
 
         {answer.statements.length > 0 ? (
@@ -157,12 +300,14 @@ function AnswerPanels({ answer }: { answer: GroundedAnswer }) {
                 key={`${index}-${statement.evidence_ids.join(",")}`}
                 statement={statement}
                 evidence={answer.evidence}
+                selection={selection}
+                onSelectEvidence={onSelectEvidence}
               />
             ))}
           </ol>
         ) : (
           !answer.insufficient_evidence && (
-            <p className="meta">No supported statement was returned.</p>
+            <p className="meta">검증된 근거 문장이 반환되지 않았습니다.</p>
           )
         )}
 
@@ -180,15 +325,23 @@ function AnswerPanels({ answer }: { answer: GroundedAnswer }) {
       {answer.evidence.length > 0 && (
         <section className="panel" aria-labelledby="evidence-heading">
           <div className="panel-header">
-            <h2 id="evidence-heading">Cited evidence</h2>
+            <h2 id="evidence-heading">
+              {demoMode ? "인용된 원문 근거 목록" : "Cited evidence"}
+            </h2>
             <span className="status-value">
-              {answer.evidence.length} claim
-              {answer.evidence.length === 1 ? "" : "s"}
+              {demoMode
+                ? `총 ${answer.evidence.length}개 청구항`
+                : `${answer.evidence.length} claim${answer.evidence.length === 1 ? "" : "s"}`}
             </span>
           </div>
           <ol className="claim-list">
             {answer.evidence.map((evidence) => (
-              <EvidenceItem key={evidence.evidence_id} evidence={evidence} />
+              <EvidenceItem
+                key={evidence.evidence_id}
+                evidence={evidence}
+                selection={selection}
+                onSelectEvidence={onSelectEvidence}
+              />
             ))}
           </ol>
         </section>
@@ -197,14 +350,6 @@ function AnswerPanels({ answer }: { answer: GroundedAnswer }) {
   );
 }
 
-/**
- * The server's limitation sentence, which leads a partial or refused answer.
- *
- * Taken from `answer.answer`, which the server composed - the first line is the
- * fixed sentence for the reported reason, and any validated statements follow
- * it. Only that first line belongs here; the statements are rendered
- * individually below with their citations attached.
- */
 function limitationSentence(answer: GroundedAnswer): string {
   return answer.answer.split("\n")[0] ?? "";
 }
@@ -212,9 +357,13 @@ function limitationSentence(answer: GroundedAnswer): string {
 function StatementItem({
   statement,
   evidence,
+  selection,
+  onSelectEvidence,
 }: {
   statement: GroundedStatement;
   evidence: GroundedEvidence[];
+  selection: SourceSelection | null;
+  onSelectEvidence: (evidence: GroundedEvidence, spanIndex?: number) => void;
 }) {
   return (
     <li className="grounded-statement">
@@ -222,20 +371,29 @@ function StatementItem({
       <div className="evidence-badges">
         {statement.evidence_ids.map((evidenceId) => {
           const entry = findEvidence(evidence, evidenceId);
+          const firstSpan = entry?.source_spans[0]?.locator;
+          const isActive =
+            firstSpan !== undefined &&
+            selection?.documentId === firstSpan.document_id &&
+            selection?.pageNumber === firstSpan.page_number &&
+            selection?.startChar === firstSpan.start_char &&
+            selection?.endChar === firstSpan.end_char;
           return (
-            <a
+            <button
               key={evidenceId}
-              className="evidence-badge"
-              href={`#${evidenceId}`}
+              type="button"
+              className="evidence-badge evidence-badge-button"
+              data-active={isActive}
+              onClick={() => entry && onSelectEvidence(entry, 0)}
               title={
                 entry
-                  ? `${entry.document_name} · claim ${entry.claim_number}`
-                  : "Cited evidence"
+                  ? `${entry.document_name} · 청구항 ${entry.claim_number} 원문 하이라이트`
+                  : "원문 근거 보기"
               }
             >
-              {evidenceId}
-              {entry && <span className="meta"> claim {entry.claim_number}</span>}
-            </a>
+              <span>[{evidenceId}]</span>
+              {entry && <span className="meta"> 청구항 {entry.claim_number} · 원문 보기</span>}
+            </button>
           );
         })}
       </div>
@@ -243,14 +401,22 @@ function StatementItem({
   );
 }
 
-function EvidenceItem({ evidence }: { evidence: GroundedEvidence }) {
+function EvidenceItem({
+  evidence,
+  selection,
+  onSelectEvidence,
+}: {
+  evidence: GroundedEvidence;
+  selection: SourceSelection | null;
+  onSelectEvidence: (evidence: GroundedEvidence, spanIndex?: number) => void;
+}) {
   const dependencies = dependencyLabel(evidence.depends_on);
 
   return (
     <li className="claim" id={evidence.evidence_id}>
       <div className="claim-header">
         <h3>
-          {evidence.evidence_id} · Claim {evidence.claim_number}
+          {evidence.evidence_id} · 청구항 {evidence.claim_number}
         </h3>
         <span className="badge" data-claim-type={evidence.claim_type}>
           {claimTypeLabel(evidence.claim_type)}
@@ -258,12 +424,8 @@ function EvidenceItem({ evidence }: { evidence: GroundedEvidence }) {
         <span className="meta">{evidence.document_name}</span>
       </div>
 
-      <p className="claim-dependencies">{dependencies ?? "No explicit dependency"}</p>
+      <p className="claim-dependencies">{dependencies ?? "독립항 (명시적 종속 참조 없음)"}</p>
 
-      {/*
-        The quote is the stored page text at the locator beside it, read by the
-        server. Rendered as text, and never as the model's reproduction of it.
-      */}
       {evidence.source_spans.map((span) => (
         <blockquote
           key={`${span.locator.page_number}-${span.locator.start_char}`}
@@ -275,33 +437,45 @@ function EvidenceItem({ evidence }: { evidence: GroundedEvidence }) {
 
       <dl className="rank-facts">
         <RankFact
-          label="Dense"
+          label="의미 검색"
           rank={formatRank(evidence.dense_rank)}
           score={formatScore(evidence.dense_score)}
         />
         <RankFact
-          label="Lexical"
+          label="어휘 검색"
           rank={formatRank(evidence.lexical_rank)}
           score={formatScore(evidence.lexical_score)}
         />
         <RankFact
-          label="Fused"
+          label="통합 점수"
           rank={formatRank(evidence.fused_rank)}
           score={evidence.fused_score.toFixed(5)}
         />
       </dl>
 
       <div className="claim-spans">
-        {evidence.source_spans.map((span) => (
-          <Link
-            key={`${span.locator.page_number}-${span.locator.start_char}-${span.locator.end_char}`}
-            href={spanHref(span.locator)}
-            title="Open this span in the document's page text"
-          >
-            {`p${span.locator.page_number}:${span.locator.start_char}-${span.locator.end_char}`}
-          </Link>
-        ))}
-        {evidence.crosses_pages && <span className="meta">crosses a page break</span>}
+        {evidence.source_spans.map((span, index) => {
+          const isActive =
+            selection?.documentId === span.locator.document_id &&
+            selection?.pageNumber === span.locator.page_number &&
+            selection?.startChar === span.locator.start_char &&
+            selection?.endChar === span.locator.end_char;
+          return (
+            <button
+              key={`${span.locator.page_number}-${span.locator.start_char}-${span.locator.end_char}`}
+              type="button"
+              data-active={isActive}
+              onClick={() => onSelectEvidence(evidence, index)}
+              title="우측 원문 뷰어에서 정확한 구간 하이라이트"
+            >
+              {`원문 하이라이트 p${span.locator.page_number}:${span.locator.start_char}-${span.locator.end_char}`}
+            </button>
+          );
+        })}
+        {evidence.source_spans[0] && (
+          <Link href={spanHref(evidence.source_spans[0].locator)}>문서 상세로 이동 →</Link>
+        )}
+        {evidence.crosses_pages && <span className="meta">페이지 경계 걸침</span>}
       </div>
     </li>
   );
@@ -318,7 +492,6 @@ function RankFact({ label, rank, score }: { label: string; rank: string; score: 
   );
 }
 
-/** Retrieval and provider facts, kept discreet: context for the answer above. */
 function RunSummary({ answer }: { answer: GroundedAnswer }) {
   const { retrieval, generation } = answer;
   return (
@@ -327,16 +500,15 @@ function RunSummary({ answer }: { answer: GroundedAnswer }) {
       {generation ? (
         <>
           {" · "}
-          {generation.provider}/{generation.model} · {generation.duration_seconds.toFixed(1)}s
+          {generation.provider}/{generation.model} · {generation.duration_seconds.toFixed(2)}s
           {" · "}
-          {/* Null and zero are different facts, so absence shows as a dash. */}
           {generation.usage.total_tokens === null
             ? "— tokens"
             : `${generation.usage.total_tokens} tokens`}
           {generation.attempts > 1 && ` · ${generation.attempts} attempts`}
         </>
       ) : (
-        " · no model was contacted"
+        " · 모델 호출 생략 (검색 근거 0건)"
       )}
     </p>
   );
