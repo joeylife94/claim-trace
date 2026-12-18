@@ -22,10 +22,15 @@ export default async function DocumentDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  /** `?page=&start=&end=` — a source span opened from a search result. */
-  searchParams: Promise<{ page?: string; start?: string; end?: string }>;
+  searchParams: Promise<{
+    page?: string;
+    start?: string;
+    end?: string;
+    review_error?: string;
+  }>;
 }) {
   const { id } = await params;
+  const query = await searchParams;
   const [document, presets] = await Promise.all([getDocument(id), loadDemoPresets()]);
 
   if (document === null) {
@@ -42,7 +47,8 @@ export default async function DocumentDetailPage({
       ])
     : [[], null, null];
 
-  const highlight = parseHighlight(await searchParams);
+  const highlight = parseHighlight(query);
+  const indexed = indexRun?.status === "completed";
 
   return (
     <>
@@ -65,6 +71,12 @@ export default async function DocumentDetailPage({
               이 문서 청구항 검색 →
             </Link>
           </nav>
+        )}
+
+        {query.review_error && (
+          <p className="notice" data-tone="error" role="status">
+            {query.review_error}
+          </p>
         )}
 
         <section className="panel" aria-labelledby="ingestion-heading">
@@ -107,6 +119,19 @@ export default async function DocumentDetailPage({
           indexRun={indexRun}
           readOnly={demoMode}
         />
+
+        {indexed && (
+          <section className="panel" aria-labelledby="analysis-actions-heading">
+            <div className="panel-header">
+              <h2 id="analysis-actions-heading">Analyze this document</h2>
+            </div>
+            <div className="search-controls">
+              <Link href={`/search?document=${id}`}>Search claims →</Link>
+              <Link href={`/grounded?document=${id}`}>Ask grounded question →</Link>
+              <Link href={`/compare?target=${id}`}>Compare against another document →</Link>
+            </div>
+          </section>
+        )}
 
         <ClaimWorkspace
           documentId={id}

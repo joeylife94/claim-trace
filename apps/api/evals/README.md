@@ -5,6 +5,32 @@ Two reproducible measurements, over separate corpora:
 - **Retrieval** (Phase 3A) - this page.
 - **Grounded generation** (Phase 4A-2) - [below](#grounded-generation-evaluation-phase-4a-2).
 
+Two further things sit alongside them: the enforced fake-provider
+[regression gate](#enforced-regression-gate-fake-provider) and the separate
+[real-public acceptance tests](#real-public-acceptance-tests-a-separate-evidence-tier).
+
+> **Committed results are a record of one earlier run.** The files under
+> `results/` carry `generated_at` timestamps of 2026-07-26
+> (`results/results.json`, 09:20 UTC; `results/grounded/results-deterministic.json`,
+> 23:24 UTC; `results/grounded/results-ollama.json`, 23:27 UTC).
+> All three record the `intfloat/multilingual-e5-small` embedding model
+> (`profile` in `results/results.json`, `corpus.retrieval_profile` in the grounded
+> files). The lexical
+> channel (`retrieval/lexical.py`) was last changed after that, on 2026-09-03 (a
+> bounded term-level trigram fallback), so the committed numbers describe the code
+> as it was on the run date. They have not been re-measured against the current
+> lexical code, and the current real-embedding numbers are unknown. Do not quote
+> them as measurements of `main`.
+
+> **Update (2026-11-16, D8-01):** a real-model measurement was recorded on 2026-11-16 for commit `aa492be` (GitHub Actions run 43826346480, Ubuntu 24.04 runner with 4 vCPU; embedding model `intfloat/multilingual-e5-small` at revision `614241f622f53c4eeff9890bdc4f31cfecc418b3`; LLM `qwen2.5:1.5b` on Ollama 0.40.16). Report and data: [`apps/api/evals/results/d8/2026-11-16-aa492be/`](results/d8/2026-11-16-aa492be/D8-REPORT.md) (with `D8-SUMMARY.json` beside it). The 2026-07-26 files are unchanged and remain the v1.0-era record. The result is mixed:
+>
+> - **Retrieval, real embeddings.** Recall@1/3/5 and MRR@10 for dense, lexical and hybrid are the same as in the 2026-07-26 record (hybrid: Recall@5 0.9412, MRR@10 1.0). One recorded value differs: the lexical `empty_query_hit_rate` is 1.0 in this run and was 0.5 in the 2026-07-26 record. That value is a false-positive rate: the share of the two queries with no relevant claim that still returned results. In this run lexical mode returned results for both.
+> - **Grounded pipeline, real embeddings, oracle in place of a language model.** All 16 cases succeed end to end (`end_to_end_success_rate` 1.0), including `g01-single-storage` (cited `collector#1`, `collector#4`, `collector#8`), which did not succeed in the 2026-07-26 record. 6 of 6 scripted guardrail payloads were refused. This tier measures the pipeline, not a language model, and the guardrails only against scripted output.
+> - **Grounded generation, real 1.5B local LLM (`qwen2.5:1.5b`).** This is where the system did poorly in this run. End-to-end success was 0.1875 (3 of 16 cases) in the first repeat and 0.25 (4 of 16) in the second, against 0.5625 (9 of 16) in the 2026-07-26 record. Most cases did not return a served answer: 11 (first repeat) and 9 (second repeat) of the 16 cases ended in `502 grounded_repair_failed`. `g01-single-storage` ended in that 502 in both repeats. Citation resolution was 1.0 for the answers that were served, and no forbidden citation occurred. 15 of 16 cases had the same end-to-end outcome in both repeats. Mean time per case was 54.734 s and 49.518 s on the CPU runner (7.666 s in the 2026-07-26 record).
+> - **No cause is attributed.** Between the two records the application code, the Ollama version, the model build and the hardware all differ, and the measurement does not separate them.
+> - **What to take from it.** The provenance and refusal mechanics held (nothing unresolvable or out of scope was served), and answer quality with this small model on this runner was low.
+> - **Not measured:** real public documents, description retrieval, guardrails against a real model, and any other model. The corpora are synthetic (26 claims / 19 queries for retrieval, 23 claims / 16 cases for grounded), so these are regression measurements of this pipeline, not benchmarks, and they do not rank models. A resolved citation shows that a quote is the stored text at its locator; it is not semantic entailment and no output is a legal determination. The figures describe that run only and are not current beyond 2026-11-16.
+
 ---
 
 ## Retrieval evaluation (Phase 3A)
@@ -18,8 +44,10 @@ docker compose run --rm api python -m evals.run --provider fake
 ```
 
 Writes `results/results.json` (machine-readable) and `results/REPORT.md`
-(the summary), both committed so a change in retrieval behaviour shows up as a
-diff.
+by default; `--output-dir <dir>` writes the same two files to `<dir>` instead
+(the summary). Both are committed, so re-running and diffing shows a change in
+retrieval behaviour; the committed copies are a record of the run dated in their
+`generated_at` field (see the note at the top), not a live measurement.
 
 ### What it actually runs
 
@@ -104,8 +132,47 @@ docker compose run --rm api python -m evals.grounded_run --tier ollama --limit 6
 ```
 
 Writes `results/grounded/results-<tier>.json` and
-`results/grounded/REPORT-<tier>.md`, both committed so a behaviour change shows
-up as a diff.
+`results/grounded/REPORT-<tier>.md` by default; `--output-dir <dir>` writes the same
+two files to `<dir>` instead. Both are committed, so re-running and
+diffing shows a behaviour change; like the retrieval results they record the run
+dated in their `generated_at` field.
+
+### Why did a case fail? `--capture-diagnostics`
+
+```bash
+docker compose run --rm api python -m evals.grounded_run --tier ollama --capture-diagnostics
+```
+
+Off by default; with the flag off the run writes exactly the files and keys described
+above. With it on, the harness records the facts that explain a `502
+grounded_repair_failed` without any change to the product (nothing under `src/` is
+involved, and product responses and logs are unchanged):
+
+- **`results-<tier>.json`**: every `per_case` entry gains a `diagnostics` block with
+  content-free values only: per attempt the grounding rule violated (the product's own
+  `GroundedViolation` value, read from its `grounded output rejected` log record), the
+  outcome (`accepted`, `rejected`, `provider_error`, `not_validated`), Ollama's
+  `done_reason`, `prompt_eval_count` and `eval_count`, the duration breakdown in
+  milliseconds, wall time, prompt size and SHA-256, and a SHA-256 of the raw model output
+  (`raw_output_sha256`, so two runs can be compared for identical output without reading
+  it); plus the evidence catalog the model was shown (`EV-001` = corpus document and
+  claim number), whether a repair was used, the 502 `detail` (at most 500 characters) and
+  the `generation` metadata of a 200. The per-case line on stdout also lists the
+  violations.
+- **`diagnostics-<tier>.json`** (a separate file): the system prompt (once, by hash), each
+  user prompt (cut at 32768 characters), the raw model output (cut at 16384 characters)
+  and the raw per-exchange HTTP facts. **This is untrusted text.** It is model output and
+  prompts built from claim text; it may contain anything. It is for reading in an editor
+  or loading as data, and it must never be rendered as Markdown or HTML or copied into a
+  report. `REPORT-<tier>.md` and every other output never contain it.
+
+How it works: the deterministic tier wraps each oracle in a recording provider; the
+Ollama tier replaces `app.state.llm_provider` with an `OllamaProvider` built from the same
+settings helpers as production, over an `httpx` client whose transport records the
+`/api/chat` exchange and hands the provider an identical response. The environment's
+proxy variables are not applied to that one client (they would bypass the recorder). The
+original provider is put back before the app shuts down. Guardrail runs are not
+captured. The implementation is `evals/grounded_capture.py`.
 
 ### What it actually runs
 
@@ -223,3 +290,59 @@ pipeline makes none.
 
 ClaimTrace does not provide legal advice and does not determine infringement,
 validity, novelty, inventive step, or patentability.
+
+---
+
+## Enforced regression gate (fake provider)
+
+The committed results above are not what CI enforces. The enforced gate is the
+`Makefile` target, run from the repository root (and by the
+`Progression Deterministic Regression` workflow on pull requests):
+
+```bash
+make verify-deterministic-regression
+```
+
+It builds the `api` image, starts PostgreSQL, then runs
+`python -m evals.run --provider fake --output-dir evals/tmp/regression` and
+`python -m evals.grounded_run --tier deterministic --output-dir evals/tmp/regression/grounded`
+with `EMBEDDING_PROVIDER=fake`, and asserts the following against the files those runs
+just wrote under `evals/tmp/regression/` and `evals/tmp/regression/grounded/`:
+
+- retrieval, fake provider (Recall@5 / MRR@10): dense `0.7255` / `0.6725`,
+  lexical `0.9118` / `0.9608`, hybrid `0.8824` / `0.8407`;
+- grounded, deterministic tier: structured-output rate, answerability accuracy,
+  citation resolution rate, statement citation coverage, evidence-selection recall,
+  and end-to-end success rate all `1.0`, with zero forbidden citations;
+- every grounded case succeeds end to end, and in particular
+  `g01-single-storage` succeeds and cites `collector#1` with no forbidden citation;
+- every guardrail case is refused;
+- `ruff check evals` and `ruff format --check evals` pass.
+
+These are plumbing numbers. The fake embedding provider is not semantic and the
+deterministic tier uses an in-process oracle instead of a model, so the gate shows
+that the pipeline is wired and that citations resolve; it says nothing about
+retrieval or answer quality with a real model.
+
+The gate writes only to `apps/api/evals/tmp/regression/`, which the root `.gitignore`
+(`tmp/`) ignores, so the committed result files are not modified and nothing needs
+restoring. The recipe creates that directory on the host and makes it world-writable
+because the container runs as uid 10001. Files the container writes there belong to
+that user, so on Linux removing them may need `sudo`.
+
+---
+
+## Real-public acceptance tests (a separate evidence tier)
+
+`apps/api/tests/d3_acceptance/test_real_public_corpus.py` and
+`apps/api/tests/d4_acceptance/test_real_public_description.py` are not part of
+these evaluations and are not measured retrieval. They are acceptance tests over
+two real public Korean patent PDFs pinned by SHA-256 in
+`docs/real-public-corpus/manifest.json`. The PDFs are downloaded at run time and
+never committed, and the test directories are excluded from default `pytest`
+collection. They run in the `Progression D3 Real Public Corpus` and
+`Progression D4 Description Evidence` workflows. Their role is to check that the
+product path (ingest, parse, claim and description evidence, citation
+resolution) works on real documents; they do not produce retrieval-quality
+metrics, and the synthetic corpora on this page remain the only labelled
+evaluation data in the repository.

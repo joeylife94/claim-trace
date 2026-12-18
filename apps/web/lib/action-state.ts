@@ -16,6 +16,16 @@ export type UploadState = {
 
 export const INITIAL_UPLOAD_STATE: UploadState = { status: "idle", message: "" };
 
+export type RetryDocumentState = {
+  status: "idle" | "success" | "error";
+  message: string;
+};
+
+export const INITIAL_RETRY_DOCUMENT_STATE: RetryDocumentState = {
+  status: "idle",
+  message: "",
+};
+
 export type ParseClaimsState = {
   status: "idle" | "parsed" | "already_parsed" | "error";
   message: string;
@@ -43,6 +53,28 @@ export type SearchClaimsState = {
   mode: import("@/lib/search").RetrievalMode;
   documentId: string;
   topK: number;
+};
+
+export type ClaimComparisonState = {
+  status: "idle" | "results" | "error";
+  message: string;
+  response: import("@/lib/comparison").ClaimComparisonResponse | null;
+  targetDocumentId: string;
+  targetClaimNumber: number;
+  referenceDocumentId: string;
+  mode: import("@/lib/search").RetrievalMode;
+  topK: number;
+};
+
+export const INITIAL_COMPARISON_STATE: ClaimComparisonState = {
+  status: "idle",
+  message: "",
+  response: null,
+  targetDocumentId: "",
+  targetClaimNumber: 1,
+  referenceDocumentId: "",
+  mode: "hybrid",
+  topK: 5,
 };
 
 export type LLMGenerateState = {

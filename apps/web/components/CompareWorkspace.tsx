@@ -2,7 +2,7 @@
 
 import { useActionState, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
-import { compareClaimsAction } from "@/app/compare/actions";
+import { compareWorkspaceAction } from "@/app/compare/actions";
 import { EnterpriseAddonBadges } from "@/components/EnterpriseAddonBadges";
 import { SourceInspectorPanel, type SourceSelection } from "@/components/SourceInspectorPanel";
 import type { CompareClaimsState } from "@/lib/action-state";
@@ -69,7 +69,7 @@ export function CompareWorkspace({
   demoMode: boolean;
 }) {
   const [state, formAction] = useActionState<CompareClaimsState, FormData>(
-    compareClaimsAction,
+    compareWorkspaceAction,
     initialState,
   );
 

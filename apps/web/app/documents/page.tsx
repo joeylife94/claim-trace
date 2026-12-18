@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PocCtaCard } from "@/components/PocCtaCard";
+import { RetryDocumentForm } from "@/components/RetryDocumentForm";
 import { UploadForm } from "@/components/UploadForm";
 import { IS_DEMO_MODE, loadDemoPresets } from "@/lib/demo";
 import {
@@ -76,7 +77,7 @@ export default async function DocumentsPage() {
                 </thead>
                 <tbody>
                   {documents.items.map((document) => (
-                    <DocumentRow key={document.id} document={document} />
+                    <DocumentRow key={document.id} document={document} demoMode={demoMode} />
                   ))}
                 </tbody>
               </table>
@@ -93,7 +94,13 @@ export default async function DocumentsPage() {
   );
 }
 
-function DocumentRow({ document }: { document: DocumentRecord }) {
+function DocumentRow({
+  document,
+  demoMode,
+}: {
+  document: DocumentRecord;
+  demoMode: boolean;
+}) {
   const failed = document.status === "failed";
   return (
     <tr>
@@ -102,6 +109,7 @@ function DocumentRow({ document }: { document: DocumentRecord }) {
         {failed && document.error_message && (
           <span className="row-note">{document.error_message}</span>
         )}
+        {failed && !demoMode && <RetryDocumentForm documentId={document.id} />}
       </td>
       <td>
         <span className="badge" data-status={document.status}>
