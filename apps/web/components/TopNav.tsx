@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { CONTACT_URL, IS_DEMO_MODE } from "@/lib/demo";
+import { IS_DEMO_MODE } from "@/lib/demo";
 
 export function TopNav({ demoMode = IS_DEMO_MODE }: { demoMode?: boolean }) {
   return (
@@ -21,14 +21,9 @@ export function TopNav({ demoMode = IS_DEMO_MODE }: { demoMode?: boolean }) {
           <Link href="/documents">{demoMode ? "탑재 문서" : "Documents"}</Link>
           {!demoMode && <Link href="/llm">LLM</Link>}
           {demoMode && (
-            <a
-              href={CONTACT_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="nav-cta"
-            >
-              PoC 문의
-            </a>
+            <Link href="/poc" className="nav-cta">
+              PoC 안내 · 문의
+            </Link>
           )}
         </nav>
       </div>

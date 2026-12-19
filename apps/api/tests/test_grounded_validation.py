@@ -313,3 +313,18 @@ def test_validation_reads_provenance_only_from_the_catalog():
     assert entry.candidate.document_id == DOCUMENT_B
     assert entry.candidate.claim_number == 99
     assert entry.candidate.spans[0].page_number == 5
+
+
+def test_no_retrieved_evidence_is_normalised_when_catalog_is_non_empty():
+    """When claims WERE retrieved, reporting NO_RETRIEVED_EVIDENCE contradicts retrieval counts."""
+    catalog = make_catalog(3)
+    answer = validate(
+        draft(
+            [],
+            insufficient_evidence=True,
+            insufficient_reason=InsufficientReason.NO_RETRIEVED_EVIDENCE.value,
+        ),
+        catalog=catalog,
+    )
+    assert answer.insufficient_evidence is True
+    assert answer.insufficient_reason is InsufficientReason.EVIDENCE_NOT_SPECIFIC_ENOUGH

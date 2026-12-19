@@ -198,3 +198,70 @@ export function evidenceSummary(retrieval: GroundedRetrieval): string {
   }
   return parts.join(" · ");
 }
+
+/** Korean summary consistent with the retrieval counts shown to demo evaluators. */
+export function evidenceSummaryKo(retrieval: GroundedRetrieval): string {
+  const base = `검색된 청구항 ${retrieval.retrieved_candidate_count}건 중 ${retrieval.included_evidence_count}건 검토`;
+  if (retrieval.omitted_evidence_count > 0) {
+    return `${base} (컨텍스트 한도로 ${retrieval.omitted_evidence_count}건 제외)`;
+  }
+  return base;
+}
+
+/** Korean label for each closed refusal reason enum. */
+export function insufficientReasonLabelKo(reason: InsufficientReason | null): string {
+  switch (reason) {
+    case "no_retrieved_evidence":
+      return "검색된 관련 청구항 없음";
+    case "evidence_not_specific_enough":
+      return "검색된 청구항에 직접 근거 없음";
+    case "conflicting_evidence":
+      return "청구항 간 내용 상충";
+    case "question_outside_available_documents":
+      return "탑재 문서 범위 밖의 질의";
+    default:
+      return "근거 부족으로 답변 보류";
+  }
+}
+
+/**
+ * Plain Korean refusal explanation that stays strictly consistent with the
+ * actual retrieval count so the UI never contradicts itself.
+ */
+export function insufficientExplanationKo(
+  reason: InsufficientReason | null,
+  retrieval: GroundedRetrieval,
+): string {
+  if (retrieval.retrieved_candidate_count === 0 || reason === "no_retrieved_evidence") {
+    return "색인된 문서에서 질문과 관련된 청구항이 검색되지 않아 답변을 보류했습니다.";
+  }
+  switch (reason) {
+    case "conflicting_evidence":
+      return `검색된 청구항 ${retrieval.included_evidence_count}건을 검토했으나 서로 상충되는 내용이 있어 임의 판단 대신 답변을 보류했습니다.`;
+    case "question_outside_available_documents":
+      return `검색된 청구항 ${retrieval.included_evidence_count}건을 검토했으나 현재 탑재된 문서 범위 밖의 질문으로 판단해 답변을 보류했습니다.`;
+    case "evidence_not_specific_enough":
+    default:
+      return `검색된 청구항 ${retrieval.included_evidence_count}건을 검토했으나 질문에 직접 답할 구체적 근거가 확인되지 않아 추측 대신 답변을 보류했습니다.`;
+  }
+}
+
+/** Translate well-known server English warnings into clear Korean for demoMode. */
+export function localizeGroundedWarningKo(warning: string): string {
+  if (warning.includes("not a proof that the cited text entails")) {
+    return "인용 검증 안내: 각 근거 태그([EV-xxx])는 문장이 실제 저장된 원문 구간을 가리킴을 서버가 확인한 결과입니다. 문장의 의미 일치 여부와 기술·법률 판단은 연결된 원문을 직접 대조해 확인하세요.";
+  }
+  if (warning.includes("No claim index matching the active retrieval profile")) {
+    return "현재 검색 프로필과 일치하는 청구항 색인이 없어 검색을 수행하지 못했습니다.";
+  }
+  if (warning.includes("left out of the evidence to stay within the context budget")) {
+    return "컨텍스트 길이 제한을 지키기 위해 하위 순위 청구항 일부는 검토 대상에서 제외되었습니다.";
+  }
+  if (warning.includes("broke a grounding rule and was regenerated once")) {
+    return "초기 생성 결과가 근거 규칙을 위반해 서버가 허용된 근거 ID 목록으로 1회 재생성·재검증했습니다.";
+  }
+  if (warning.includes("carrying no assertion about the evidence were removed")) {
+    return "근거 내용이 없는 형식적 문구는 서버 검증 단계에서 제거되었습니다.";
+  }
+  return warning;
+}

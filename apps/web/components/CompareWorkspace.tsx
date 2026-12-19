@@ -12,7 +12,12 @@ import {
   type ClaimComparisonResponse,
   type ComparisonMatch,
 } from "@/lib/compare";
-import type { DocumentRecord, SourceLocator } from "@/lib/documents";
+import {
+  formatDocumentOptionLabel,
+  type DocumentPage,
+  type DocumentRecord,
+  type SourceLocator,
+} from "@/lib/documents";
 import { RETRIEVAL_MODES, formatRank, formatScore, modeLabel } from "@/lib/search";
 
 function CompareSubmitButton() {
@@ -38,7 +43,8 @@ function firstSelectionFromResult(
       pageNumber: span.page_number,
       startChar: span.start_char,
       endChar: span.end_char,
-      badgeLabel: `참조 청구항 ${firstMatch.claim_number} · p${span.page_number}`,
+      badgeLabel: `참조 청구항 ${firstMatch.claim_number} · ${span.page_number}p`,
+      fallbackQuote: firstMatch.text,
       requestKey: 1,
     };
   }
@@ -50,7 +56,8 @@ function firstSelectionFromResult(
       pageNumber: targetSpan.page_number,
       startChar: targetSpan.start_char,
       endChar: targetSpan.end_char,
-      badgeLabel: `기준 청구항 ${result.target.claim_number} · p${targetSpan.page_number}`,
+      badgeLabel: `기준 청구항 ${result.target.claim_number} · ${targetSpan.page_number}p`,
+      fallbackQuote: result.target.text,
       requestKey: 1,
     };
   }
@@ -61,11 +68,13 @@ export function CompareWorkspace({
   documents,
   initialState,
   initialTargetClaims,
+  initialPagesByDoc = {},
   demoMode,
 }: {
   documents: DocumentRecord[];
   initialState: CompareClaimsState;
   initialTargetClaims: Claim[];
+  initialPagesByDoc?: Record<string, DocumentPage[]>;
   demoMode: boolean;
 }) {
   const [state, formAction] = useActionState<CompareClaimsState, FormData>(
@@ -129,7 +138,7 @@ export function CompareWorkspace({
       });
   }
 
-  function openSpan(locator: SourceLocator, badgeLabel: string) {
+  function openSpan(locator: SourceLocator, badgeLabel: string, fallbackQuote?: string) {
     const nextKey = clickSeq + 1;
     setClickSeq(nextKey);
     setManualSelection({
@@ -141,6 +150,7 @@ export function CompareWorkspace({
         startChar: locator.start_char,
         endChar: locator.end_char,
         badgeLabel,
+        fallbackQuote,
         requestKey: nextKey,
       },
     });
@@ -170,7 +180,7 @@ export function CompareWorkspace({
                   <option value="">기준 문서를 선택하세요</option>
                   {documents.map((doc) => (
                     <option key={doc.id} value={doc.id}>
-                      {doc.original_filename}
+                      {formatDocumentOptionLabel(doc, documents)}
                     </option>
                   ))}
                 </select>
@@ -187,7 +197,7 @@ export function CompareWorkspace({
                   <option value="">참조 문서를 선택하세요</option>
                   {documents.map((doc) => (
                     <option key={doc.id} value={doc.id} disabled={doc.id === selectedTargetDoc}>
-                      {doc.original_filename}
+                      {formatDocumentOptionLabel(doc, documents)}
                     </option>
                   ))}
                 </select>
@@ -283,7 +293,8 @@ export function CompareWorkspace({
 
       <SourceInspectorPanel
         selection={selection}
-        emptyHint="기준 청구항 또는 참조 문서 매칭 결과의 [원문 보기] 버튼을 클릭하면, 해당 특허 원문 페이지와 정확한 문자 구간이 즉시 하이라이트됩니다."
+        initialPagesByDoc={initialPagesByDoc}
+        emptyHint="기준 청구항 또는 참조 문서 매칭 결과의 [원문 하이라이트] 버튼을 클릭하면, 해당 특허 원문 페이지와 정확한 문자 구간이 즉시 하이라이트됩니다."
       />
     </div>
   );
@@ -298,7 +309,7 @@ function ComparisonResultGrid({
   result: ClaimComparisonResponse;
   documentNames: Map<string, string>;
   selection: SourceSelection | null;
-  onOpenSpan: (locator: SourceLocator, badgeLabel: string) => void;
+  onOpenSpan: (locator: SourceLocator, badgeLabel: string, fallbackQuote?: string) => void;
 }) {
   const targetDocName = documentNames.get(result.target.document_id) ?? "기준 특허";
   const refDocName = documentNames.get(result.reference_document_id) ?? "참조 특허";
@@ -337,7 +348,11 @@ function ComparisonResultGrid({
                   type="button"
                   data-active={isActive}
                   onClick={() =>
-                    onOpenSpan(span, `기준 청구항 ${result.target.claim_number} · p${span.page_number}`)
+                    onOpenSpan(
+                      span,
+                      `기준 청구항 ${result.target.claim_number} · ${span.page_number}p`,
+                      result.target.text,
+                    )
                   }
                 >
                   {`원문 하이라이트 p${span.page_number}:${span.start_char}-${span.end_char}`}
@@ -379,8 +394,9 @@ function ComparisonResultGrid({
       </div>
 
       <p className="meta grounded-run-summary">
-        본 비교 결과는 지정된 참조 특허 1건 내부의 텍스트 대응 관계와 원문 위치만을 제시합니다. 침해·균등·무효·특허성 등
-        법률적 판단을 대체하지 않습니다.
+        점수 안내: 의미·어휘 유사도와 통합 점수(RRF)는 검토 우선순위를 좁히기 위한 후보 정렬 지표입니다.
+        동일 점수·순위라도 구성요소 차이(예: 임계 온도, 밸브 방식 등)가 있을 수 있으므로, 양측 원문을 직접
+        대조해 확인하세요. 침해·균등·무효·특허성 등 법률적 판단을 대체하지 않습니다.
       </p>
     </section>
   );
@@ -393,7 +409,7 @@ function MatchCard({
 }: {
   match: ComparisonMatch;
   selection: SourceSelection | null;
-  onOpenSpan: (locator: SourceLocator, badgeLabel: string) => void;
+  onOpenSpan: (locator: SourceLocator, badgeLabel: string, fallbackQuote?: string) => void;
 }) {
   const deps = dependencyLabel(match.depends_on);
   return (
@@ -442,7 +458,11 @@ function MatchCard({
               type="button"
               data-active={isActive}
               onClick={() =>
-                onOpenSpan(span, `참조 청구항 ${match.claim_number} · p${span.page_number}`)
+                onOpenSpan(
+                  span,
+                  `참조 청구항 ${match.claim_number} · ${span.page_number}p`,
+                  match.text,
+                )
               }
             >
               {`원문 하이라이트 p${span.page_number}:${span.start_char}-${span.end_char}`}

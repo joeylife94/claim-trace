@@ -22,7 +22,10 @@ import asyncio
 import sys
 from pathlib import Path
 
+from sqlalchemy import delete
+
 from claimtrace_api.core.config import Settings, get_settings
+from claimtrace_api.db.models import Document
 from claimtrace_api.db.session import create_engine, create_session_factory, session_scope
 from claimtrace_api.demo.corpus import DEMO_PATENTS, build_demo_pdf
 from claimtrace_api.main import build_embedding_provider
@@ -62,11 +65,17 @@ def _load_payloads(pdf_dir: Path | None) -> list[UploadPayload]:
     ]
 
 
-async def seed_demo(*, pdf_dir: Path | None = None, settings: Settings | None = None) -> int:
+async def seed_demo(
+    *,
+    pdf_dir: Path | None = None,
+    prune_non_demo: bool = False,
+    settings: Settings | None = None,
+) -> int:
     active_settings = settings or get_settings()
     active_settings.storage_root.mkdir(parents=True, exist_ok=True)
 
     payloads = _load_payloads(pdf_dir)
+    keep_filenames = {payload.filename for payload in payloads}
     engine = create_engine(active_settings)
     session_factory = create_session_factory(engine)
     storage = LocalFileStorage(active_settings.storage_root)
@@ -80,6 +89,13 @@ async def seed_demo(*, pdf_dir: Path | None = None, settings: Settings | None = 
     )
 
     try:
+        if prune_non_demo:
+            async for session in session_scope(session_factory):
+                result = await session.execute(
+                    delete(Document).where(Document.original_filename.notin_(keep_filenames))
+                )
+                await session.commit()
+                print(f"[seed-demo] Pruned {result.rowcount or 0} non-demo document(s).")
         for payload in payloads:
             async for session in session_scope(session_factory):
                 ingestion_service = DocumentIngestionService(
@@ -129,8 +145,13 @@ def main(argv: list[str] | None = None) -> int:
             "instead of synthetic samples."
         ),
     )
+    parser.add_argument(
+        "--prune-non-demo",
+        action="store_true",
+        help="Remove documents whose filenames are not part of the seeded demo set.",
+    )
     args = parser.parse_args(argv)
-    return asyncio.run(seed_demo(pdf_dir=args.pdf_dir))
+    return asyncio.run(seed_demo(pdf_dir=args.pdf_dir, prune_non_demo=args.prune_non_demo))
 
 
 if __name__ == "__main__":

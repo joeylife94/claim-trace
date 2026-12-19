@@ -5,6 +5,7 @@ import { UploadForm } from "@/components/UploadForm";
 import { IS_DEMO_MODE, loadDemoPresets } from "@/lib/demo";
 import {
   formatBytes,
+  formatDocumentOptionLabel,
   formatTimestamp,
   listDocuments,
   type DocumentRecord,
@@ -15,11 +16,22 @@ export const dynamic = "force-dynamic";
 const UPLOAD_MAX_BYTES = Number(process.env.NEXT_PUBLIC_UPLOAD_MAX_BYTES ?? 20 * 1024 * 1024);
 
 export default async function DocumentsPage() {
-  const [documents, presets] = await Promise.all([
+  const [rawDocuments, presets] = await Promise.all([
     listDocuments().catch(() => null),
     loadDemoPresets(),
   ]);
   const demoMode = IS_DEMO_MODE || Boolean(presets?.demo_mode);
+  const demoDocIds = new Set(
+    (presets?.documents ?? []).map((item) => item.document_id).filter(Boolean) as string[],
+  );
+  const documents =
+    rawDocuments && demoMode && demoDocIds.size > 0
+      ? {
+          ...rawDocuments,
+          items: rawDocuments.items.filter((item) => demoDocIds.has(item.id)),
+          total: rawDocuments.items.filter((item) => demoDocIds.has(item.id)).length,
+        }
+      : rawDocuments;
 
   return (
     <>
@@ -77,7 +89,12 @@ export default async function DocumentsPage() {
                 </thead>
                 <tbody>
                   {documents.items.map((document) => (
-                    <DocumentRow key={document.id} document={document} demoMode={demoMode} />
+                    <DocumentRow
+                      key={document.id}
+                      document={document}
+                      allDocuments={documents.items}
+                      demoMode={demoMode}
+                    />
                   ))}
                 </tbody>
               </table>
@@ -96,16 +113,20 @@ export default async function DocumentsPage() {
 
 function DocumentRow({
   document,
+  allDocuments,
   demoMode,
 }: {
   document: DocumentRecord;
+  allDocuments: readonly DocumentRecord[];
   demoMode: boolean;
 }) {
   const failed = document.status === "failed";
   return (
     <tr>
       <td>
-        <Link href={`/documents/${document.id}`}>{document.original_filename}</Link>
+        <Link href={`/documents/${document.id}`}>
+          {formatDocumentOptionLabel(document, allDocuments)}
+        </Link>
         {failed && document.error_message && (
           <span className="row-note">{document.error_message}</span>
         )}

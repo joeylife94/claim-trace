@@ -112,18 +112,19 @@ function CommercialDemoHome({
         <section className="hero-banner" aria-labelledby="hero-heading">
           <p className="eyebrow">ON-PREMISE DOCUMENT AI · READ-ONLY LIVE SHOWCASE</p>
           <h1 id="hero-heading" className="hero-title">
-            근거 없는 답변 0%, 원클릭 원문 검증 온프레미스 문서 AI
+            인용 없는 문장 차단, 원클릭 원문 대조 온프레미스 문서 AI
           </h1>
           <p className="hero-subtitle">
-            로그인이나 파일 업로드 없이 지금 바로 30초 만에 핵심 기능을 체험해 보세요. ClaimTrace는
-            모든 답변 문장을 저장된 원문의 정확한 페이지와 문장 구간에 강제 연결하고, 근거가 없는
-            질문은 추측 대신 안전하게 보류합니다.
+            로그인이나 파일 업로드 없이 바로 핵심 기능을 체험해 보세요. ClaimTrace는 모든 답변
+            문장을 저장된 원문의 정확한 페이지와 문자 구간에 강제 연결하고, 문서 근거가 부족한
+            질문은 추측 대신 보류합니다. 최종 내용 일치 여부는 연결된 원문에서 1초 만에 직접
+            확인할 수 있습니다.
           </p>
 
           <ul className="value-pills" aria-label="핵심 도입 가치">
-            <li>환각 0% 근거 강제 구조</li>
-            <li>원클릭 원문 페이지 하이라이트</li>
-            <li>사내 서버 · 폐쇄망 온프레미스 구축</li>
+            <li>미인용 문장 출력 차단 · 근거 부족 시 보류</li>
+            <li>원클릭 원문 페이지 · 문자 구간 하이라이트</li>
+            <li>외부 상용 API 0건 · 사내 서버 온프레미스 구축</li>
             <li>적용 분야: 특허 · 법무 · 계약서 · 사내 규정 · 기술 매뉴얼</li>
           </ul>
         </section>
@@ -132,11 +133,12 @@ function CommercialDemoHome({
           <div className="section-heading-row">
             <div>
               <h2 id="scenarios-heading" className="section-title">
-                원클릭 체험 시나리오 3종
+                사전 검증 예시 3종 (원클릭 즉시 체험)
               </h2>
               <p className="meta" style={{ marginTop: "0.25rem" }}>
-                카드를 클릭하면 사전 탑재된 특허 문서로 즉시 실행되고, 우측 원문 뷰어에서 근거 구간이
-                자동 하이라이트됩니다.
+                아래 카드는 사전 탑재된 특허와 검증된 예시 응답으로 즉시 원문 대조를 체험하는
+                경로입니다. 이동 후 입력창에서 원하는 질문을 직접 입력하면 로컬 AI가 실시간으로
+                답변합니다.
               </p>
             </div>
           </div>

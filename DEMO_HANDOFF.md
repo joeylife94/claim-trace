@@ -1,6 +1,6 @@
 # ClaimTrace Commercial Live Demo (`V1-DEMO`) Handoff Guide
 
-**Last updated:** 2026-12-17  
+**Last updated:** 2026-12-19  
 **Target:** B2B 온프레미스 AI 구축 외주·PoC 수주용 Read-only 라이브 쇼케이스 (`V1-DEMO`)  
 **Mode toggle:** `DEMO_MODE=true` (API) / `NEXT_PUBLIC_DEMO_MODE=true` (Web)  
 > `DEMO_MODE=false` 및 `NEXT_PUBLIC_DEMO_MODE=false`로 설정하면 기존의 단일 사용자 온프레미스 파일럿 동작을 그대로 유지합니다.
@@ -82,7 +82,7 @@
 
 ### 리버스 프록시 및 컨테이너 배포 시 주의사항
 1. **실제 클라이언트 IP 전달 필수:** Rate Limiter가 프록시 IP 하나로 묶이지 않도록 Nginx/Caddy에서 `X-Forwarded-For` 또는 `X-Real-IP` 헤더를 `api` 컨테이너까지 전달하세요.
-2. **Next.js 프로덕션 이미지 전환 시:** 현재 `apps/web/Dockerfile`은 개발용 `npm run dev`를 실행합니다. 공개 서버 배포 시에는 `next build` + `output: "standalone"` 프로덕션 멀티스테이지 Dockerfile로 전환하는 것을 권장하며, 이때 `NEXT_PUBLIC_DEMO_MODE=true`와 `NEXT_PUBLIC_CONTACT_URL`은 **이미지 빌드 시점(`ARG` / `ENV`)**에도 주입해야 클라이언트 번들에 반영됩니다.
+2. **Next.js 프로덕션 이미지 전환:** `apps/web/Dockerfile`은 `dev`와 `production`(`next build` + `output: "standalone"` → `node server.js`) 멀티스테이지를 지원합니다. 공개/라이브 데모 배포 시에는 `WEB_BUILD_TARGET=production`으로 빌드하며, `NEXT_PUBLIC_DEMO_MODE=true`와 `NEXT_PUBLIC_CONTACT_URL`을 빌드 `ARG`로 함께 주입하세요. 개발용 `next dev`를 Tailscale/리버스 프록시 뒤에서 띄울 때는 `NEXT_ALLOWED_DEV_ORIGINS`에 외부 호스트명을 등록해야 `/_next/static/chunks/*.js` 403 차단을 방지할 수 있습니다.
 3. **최초 기동 순서:**
    ```bash
    DEMO_MODE=true NEXT_PUBLIC_DEMO_MODE=true docker compose up --build -d
@@ -161,3 +161,23 @@
    - 타깃 영업 업종(예: 2차전지, 반도체, 바이오, AI 소프트웨어 등)에 가장 설득력 있는 KIPRIS 공개특허 2~3건을 선정해 교체하면 세일즈 임팩트가 더 높아집니다.
 5. **로컬 포트 참고:**
    - 이번 검증 머신에서는 호스트 `8000` 포트가 다른 프로세스에 점유되어 있어 `API_PORT=8100 WEB_PORT=3100`으로 스모크 테스트를 완료했습니다. 배포 서버에서는 기본 `8000`/`3000` 또는 내부 Docker 네트워크 전용(리버스 프록시만 외부 노출) 구성을 권장합니다.
+
+---
+
+## 6. 2026-12-19 Blind User Test 상용 준비 개선 사항 (Commercial Readiness)
+
+2026-12-19 블라인드 사용자 테스트에서 식별된 핵심 결함을 다음 범위로 수정했습니다.
+
+1. **원문 뷰어/클라이언트 인터랙션 복구 (Priority 1):**
+   - `apps/web/next.config.ts`에 `allowedDevOrigins` 및 `output: "standalone"` 추가, `apps/web/Dockerfile`에 `production` 멀티스테이지 타겟 추가 (`/_next/static/chunks/*.js` HTTP 403으로 인한 React 미하이드레이션 근본 해소).
+   - `SourceInspectorPanel`에 SSR 페이지 초기 주입(`initialPagesByDoc`), 10초 fetch 타임아웃, 재시도 버튼, 검증 원문 인용 폴백 표시, 모바일 클릭 시 뷰어 자동 스크롤 추가.
+2. **검증 신뢰성 표현 교정 (Priority 2):**
+   - 홈·근거 Q&A·청구항 비교 UI에서 절대적 표현("환각 0%", "근거 없는 답변 0%", "모든 문장 원문 근거 검증 통과")을 제거하고, 사전 검증 예시(`demo_preset_verified`)와 실시간 로컬 AI 생성(`ollama/...`)을 명확히 구분.
+   - `EV-xxx`의 요청 단위 ID 성격과 비교 점수의 후보 순위 성격(기술적 균등·법률 판단 아님)을 명시하고, 인용 범위 주의사항을 한국어로 일관 안내.
+3. **답변 보류 사유 정합성 보정 (Priority 3):**
+   - `grounding/validation.py`에서 검색된 청구항 후보가 1건 이상(`len(catalog) > 0`)인데 모델이 `no_retrieved_evidence`를 선택한 경우 `evidence_not_specific_enough`로 자동 정규화하여, 화면의 검색 후보 수와 보류 사유가 모순되지 않도록 수정.
+4. **PoC 문의 동선 및 데모 데이터 정리 (Priority 4):**
+   - 인앱 `/poc` 브리핑 페이지 신설(샘플 문서 범위, 온프레미스 설치 요건, 비밀유지/외부 API 미전송 원칙, 1~2주 일정·합격 기준, 원클릭 복사 PoC 문의 초안, 컨텍스트 파라미터가 부여된 외부 문의 링크).
+   - 데모 모드 문서 드롭다운·목록을 사전 탑재 데모 특허 기준으로 필터링하고 중복 파일명 구분 라벨 적용. 잔여 비데모 문서 정리가 필요할 때는 명시적 옵션 `python /app/scripts/seed_demo.py --prune-non-demo`를 사용.
+5. **보안 격리 참고 (Tailscale ACL):**
+   - `hp-ai → firebat:8462` 차단은 제품 결함이 아니라 Tailscale ACL의 의도된 서버 격리 정책(`06. HP-AI → Firebat Service Isolation`)입니다. 외부 데모 테스트 시에는 허용된 관리자 단말 또는 별도 승인된 경로를 사용하세요.

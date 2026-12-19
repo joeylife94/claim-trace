@@ -192,3 +192,22 @@ export function formatBytes(bytes: number): string {
 export function formatTimestamp(iso: string): string {
   return `${new Date(iso).toISOString().slice(0, 19).replace("T", " ")} UTC`;
 }
+
+/**
+ * Disambiguate duplicate filenames in document selectors so a reviewer never
+ * faces multiple identical entries with no way to tell them apart.
+ */
+export function formatDocumentOptionLabel(
+  document: DocumentRecord,
+  allDocuments: readonly DocumentRecord[],
+): string {
+  const sameNameCount = allDocuments.filter(
+    (item) => item.original_filename === document.original_filename,
+  ).length;
+  if (sameNameCount <= 1) {
+    return document.original_filename;
+  }
+  const datePart = document.created_at.slice(0, 10);
+  const shortId = document.id.slice(0, 6);
+  return `${document.original_filename} (${datePart} · #${shortId})`;
+}

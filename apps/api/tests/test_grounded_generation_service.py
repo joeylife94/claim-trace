@@ -305,6 +305,24 @@ class TestInsufficientEvidence:
             answer.answer == INSUFFICIENT_MESSAGES[InsufficientReason.EVIDENCE_NOT_SPECIFIC_ENOUGH]
         )
 
+    async def test_model_no_retrieved_evidence_is_normalised_when_claims_were_retrieved(self):
+        """Regression test for 2026-12-19 Blind User Test refusal contradiction."""
+        provider = FakeLLMProvider(
+            structured_text=draft_json(
+                [], insufficient_evidence=True, insufficient_reason="no_retrieved_evidence"
+            )
+        )
+        service, _, _ = build_service(provider=provider)
+
+        answer = await service.answer(query=QUESTION, top_k=6)
+
+        assert answer.insufficient_evidence is True
+        assert answer.retrieval.included_evidence_count > 0
+        assert answer.insufficient_reason is InsufficientReason.EVIDENCE_NOT_SPECIFIC_ENOUGH
+        assert (
+            answer.answer == INSUFFICIENT_MESSAGES[InsufficientReason.EVIDENCE_NOT_SPECIFIC_ENOUGH]
+        )
+
     async def test_a_partial_answer_keeps_its_validated_statements(self):
         provider = FakeLLMProvider(
             structured_text=draft_json(

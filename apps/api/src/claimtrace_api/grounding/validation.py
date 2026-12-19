@@ -200,6 +200,19 @@ def validate_draft(
             ),
         )
 
+    insufficient_reason = draft.insufficient_reason
+    # NO_RETRIEVED_EVIDENCE is reserved for the zero-retrieval short-circuit
+    # before any model is called. Small models frequently select it as the first
+    # enum option even when retrieved claims were supplied; normalising it here
+    # prevents a factual contradiction ("no claims retrieved" alongside
+    # "6 of 6 retrieved claims given to the model").
+    if (
+        draft.insufficient_evidence
+        and insufficient_reason is InsufficientReason.NO_RETRIEVED_EVIDENCE
+        and len(catalog) > 0
+    ):
+        insufficient_reason = InsufficientReason.EVIDENCE_NOT_SPECIFIC_ENOUGH
+
     cited_ids = {evidence_id for statement in statements for evidence_id in statement.evidence_ids}
     return ValidatedAnswer(
         statements=tuple(statements),
@@ -208,7 +221,7 @@ def validate_draft(
         # model happened to mention EV-003 in its first sentence.
         cited=tuple(entry for entry in catalog.entries if entry.evidence_id in cited_ids),
         insufficient_evidence=draft.insufficient_evidence,
-        insufficient_reason=draft.insufficient_reason,
+        insufficient_reason=insufficient_reason,
         dropped_filler_count=dropped,
     )
 

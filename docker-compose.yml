@@ -158,6 +158,7 @@ services:
   web:
     build:
       context: ./apps/web
+      target: ${WEB_BUILD_TARGET:-dev}
     restart: unless-stopped
     environment:
       # Server-side fetches stay on the compose network.
@@ -166,6 +167,7 @@ services:
       NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
       NEXT_PUBLIC_DEMO_MODE: ${NEXT_PUBLIC_DEMO_MODE:-false}
       NEXT_PUBLIC_CONTACT_URL: ${NEXT_PUBLIC_CONTACT_URL:-https://problemsolver-jeon.com}
+      NEXT_ALLOWED_DEV_ORIGINS: ${NEXT_ALLOWED_DEV_ORIGINS:-}
       WATCHPACK_POLLING: "true"
     ports:
       - "${WEB_PORT:-3000}:3000"
@@ -175,6 +177,7 @@ services:
       - ./apps/web/components:/app/components
       - ./apps/web/lib:/app/lib
       - ./apps/web/public:/app/public
+      - ./apps/web/next.config.ts:/app/next.config.ts:ro
     depends_on:
       api:
         condition: service_healthy

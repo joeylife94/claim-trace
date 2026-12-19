@@ -9,13 +9,21 @@ import { SourceInspectorPanel, type SourceSelection } from "@/components/SourceI
 import type { GroundedAnswerState } from "@/lib/action-state";
 import { claimTypeLabel, dependencyLabel } from "@/lib/claims";
 import { scenarioHref, type DemoScenario } from "@/lib/demo";
-import type { DocumentRecord } from "@/lib/documents";
+import {
+  formatDocumentOptionLabel,
+  type DocumentPage,
+  type DocumentRecord,
+} from "@/lib/documents";
 import {
   GROUNDED_TOP_K_CHOICES,
   MAX_QUESTION_LENGTH,
   evidenceSummary,
+  evidenceSummaryKo,
   findEvidence,
+  insufficientExplanationKo,
   insufficientReasonLabel,
+  insufficientReasonLabelKo,
+  localizeGroundedWarningKo,
   type GroundedAnswer,
   type GroundedEvidence,
   type GroundedStatement,
@@ -28,10 +36,10 @@ function AskButton({ demoMode }: { demoMode: boolean }) {
     <button type="submit" className="primary-button" disabled={pending}>
       {pending
         ? demoMode
-          ? "근거 검증 중…"
+          ? "로컬 AI 근거 검증 중…"
           : "Answering…"
         : demoMode
-          ? "근거 기반 질의 실행"
+          ? "직접 질의 실행"
           : "Ask"}
     </button>
   );
@@ -48,7 +56,8 @@ function firstSelectionFromAnswer(answer: GroundedAnswer | null): SourceSelectio
     pageNumber: span.locator.page_number,
     startChar: span.locator.start_char,
     endChar: span.locator.end_char,
-    badgeLabel: `${first.evidence_id} · 청구항 ${first.claim_number}`,
+    badgeLabel: `${first.evidence_id} · 청구항 ${first.claim_number} · ${span.locator.page_number}p`,
+    fallbackQuote: span.quote,
     requestKey: 1,
   };
 }
@@ -57,17 +66,19 @@ function firstSelectionFromAnswer(answer: GroundedAnswer | null): SourceSelectio
  * Evidence-grounded Q&A workspace with live split-pane source highlighting.
  *
  * Every statement carries server-issued opaque `[EV-xxx]` tags. Clicking any
- * tag immediately loads the exact document page in the right-hand inspector
- * and highlights `[start_char, end_char)`. Plain text only — never HTML.
+ * tag immediately loads the exact document page in the source inspector and
+ * highlights `[start_char, end_char)`. Plain text only — never HTML.
  */
 export function GroundedAnswerPanel({
   documents,
   initialState,
+  initialPagesByDoc = {},
   demoMode = false,
   groundedPresets = [],
 }: {
   documents: DocumentRecord[];
   initialState: GroundedAnswerState;
+  initialPagesByDoc?: Record<string, DocumentPage[]>;
   demoMode?: boolean;
   groundedPresets?: DemoScenario[];
 }) {
@@ -87,10 +98,7 @@ export function GroundedAnswerPanel({
       ? manualSelection.selection
       : firstSelectionFromAnswer(state.answer);
 
-  function openEvidenceSpan(
-    evidence: GroundedEvidence,
-    spanIndex = 0,
-  ) {
+  function openEvidenceSpan(evidence: GroundedEvidence, spanIndex = 0) {
     const span = evidence.source_spans[spanIndex] ?? evidence.source_spans[0];
     if (!span) return;
     const nextKey = clickSeq + 1;
@@ -103,7 +111,8 @@ export function GroundedAnswerPanel({
         pageNumber: span.locator.page_number,
         startChar: span.locator.start_char,
         endChar: span.locator.end_char,
-        badgeLabel: `${evidence.evidence_id} · 청구항 ${evidence.claim_number}`,
+        badgeLabel: `${evidence.evidence_id} · 청구항 ${evidence.claim_number} · ${span.locator.page_number}p`,
+        fallbackQuote: span.quote,
         requestKey: nextKey,
       },
     });
@@ -115,9 +124,9 @@ export function GroundedAnswerPanel({
         {demoMode && groundedPresets.length > 0 && (
           <section className="panel" aria-labelledby="preset-strip-heading">
             <div className="panel-header">
-              <h2 id="preset-strip-heading">원클릭 체험 시나리오</h2>
+              <h2 id="preset-strip-heading">사전 검증 예시 (즉시 체험)</h2>
               <span className="badge" data-tone="ok">
-                검증된 즉시 실행
+                예시 응답 · 실 DB 원문 대조
               </span>
             </div>
             <div className="preset-pill-row">
@@ -138,10 +147,12 @@ export function GroundedAnswerPanel({
 
         <section className="panel" aria-labelledby="ask-heading">
           <div className="panel-header">
-            <h2 id="ask-heading">{demoMode ? "근거 기반 질의" : "Ask a question"}</h2>
+            <h2 id="ask-heading">
+              {demoMode ? "직접 질의 (로컬 온프레미스 AI 실시간 추론)" : "Ask a question"}
+            </h2>
             {demoMode && (
               <span className="badge" data-tone="ok">
-                환각 0% 구조 검증
+                미인용 문장 차단
               </span>
             )}
           </div>
@@ -155,7 +166,7 @@ export function GroundedAnswerPanel({
                 key={state.question}
                 defaultValue={state.question}
                 maxLength={MAX_QUESTION_LENGTH}
-                placeholder="예: 배터리 열폭주 예방 시스템에서 이상 발열 시 어떤 냉각 동작을 수행하나요?"
+                placeholder="예: 배터리 모듈 간 온도 편차 임계치는 몇 도인가요?"
                 autoComplete="off"
                 required
               />
@@ -179,7 +190,7 @@ export function GroundedAnswerPanel({
                   <option value="">{demoMode ? "전체 탑재 문서" : "All documents"}</option>
                   {documents.map((document) => (
                     <option key={document.id} value={document.id}>
-                      {document.original_filename}
+                      {formatDocumentOptionLabel(document, documents)}
                     </option>
                   ))}
                 </select>
@@ -238,7 +249,8 @@ export function GroundedAnswerPanel({
 
       <SourceInspectorPanel
         selection={selection}
-        emptyHint="답변 문장의 [EV-xxx] 근거 태그를 클릭하면 해당 특허 원문 페이지로 즉시 스크롤되고 정확한 근거 문장이 하이라이트됩니다."
+        initialPagesByDoc={initialPagesByDoc}
+        emptyHint="답변 문장의 [EV-xxx] 근거 태그를 클릭하면 해당 특허 원문 페이지가 열리고 정확한 문장 구간이 하이라이트됩니다."
       />
     </div>
   );
@@ -255,56 +267,75 @@ function AnswerPanels({
   selection: SourceSelection | null;
   onSelectEvidence: (evidence: GroundedEvidence, spanIndex?: number) => void;
 }) {
+  const isPresetCache = answer.generation?.provider === "demo_preset_verified";
+
   return (
     <>
       <section className="panel" aria-labelledby="answer-heading">
         <div className="panel-header">
-          <h2 id="answer-heading">
-            {demoMode ? "검증된 답변 결과" : "Answer"}
-          </h2>
-          {answer.insufficient_evidence ? (
-            <span className="badge" data-tone="warn">
-              {demoMode
-                ? "환각 차단 · 근거 부족 (insufficient_evidence)"
-                : insufficientReasonLabel(answer.insufficient_reason)}
-            </span>
-          ) : (
-            <span className="badge" data-tone="ok">
-              {demoMode ? "모든 문장 원문 근거 검증 통과" : "Citations verified"}
-            </span>
-          )}
+          <h2 id="answer-heading">{demoMode ? "답변 및 근거 연결 결과" : "Answer"}</h2>
+          <div className="badge-row">
+            {demoMode && (
+              <span className="badge" data-tone={isPresetCache ? "warn" : "ok"}>
+                {isPresetCache ? "사전 검증 예시 (즉시 응답)" : "실시간 로컬 AI 생성"}
+              </span>
+            )}
+            {answer.insufficient_evidence ? (
+              <span className="badge" data-tone="warn">
+                {demoMode
+                  ? insufficientReasonLabelKo(answer.insufficient_reason)
+                  : insufficientReasonLabel(answer.insufficient_reason)}
+              </span>
+            ) : (
+              <span className="badge" data-tone="ok">
+                {demoMode ? "인용 위치 연결 완료 · 원문 직접 확인 권장" : "Citations resolved"}
+              </span>
+            )}
+          </div>
         </div>
 
         {answer.insufficient_evidence && (
-          <div className="hallucination-guard-box" role="region" aria-label="환각 차단 안내">
+          <div className="hallucination-guard-box" role="region" aria-label="근거 부족 보류 안내">
             <p className="hallucination-guard-title">
               {demoMode
-                ? "환각 차단 작동 — 문서에 없는 내용은 추측하지 않습니다"
+                ? "근거 부족으로 답변 보류 — 문서에 없는 내용은 추측하지 않습니다"
                 : "Insufficient evidence"}
             </p>
-            <p className="grounded-limitation">{limitationSentence(answer)}</p>
+            <p className="grounded-limitation">
+              {demoMode
+                ? insufficientExplanationKo(answer.insufficient_reason, answer.retrieval)
+                : limitationSentence(answer)}
+            </p>
             {demoMode && (
               <p className="meta" style={{ marginTop: "0.4rem" }}>
-                ClaimTrace는 서버가 발급한 원문 근거(<code>EV-xxx</code>)에 직접 연결되지 않는 문장은
-                출력 단계에서 원천 차단합니다. 일반 LLM처럼 그럴듯한 수치를 지어내는 대신 근거 부족을
-                명시적으로 반환합니다.
+                ClaimTrace는 서버가 발급한 원문 근거(<code>EV-xxx</code>)에 연결되지 않는 문장은
+                출력 단계에서 차단합니다. 근거가 불충분하면 그럴듯한 수치를 지어내는 대신 보류
+                상태(<code>{answer.insufficient_reason ?? "insufficient_evidence"}</code>)를 명시합니다.
               </p>
             )}
           </div>
         )}
 
         {answer.statements.length > 0 ? (
-          <ol className="grounded-statements">
-            {answer.statements.map((statement, index) => (
-              <StatementItem
-                key={`${index}-${statement.evidence_ids.join(",")}`}
-                statement={statement}
-                evidence={answer.evidence}
-                selection={selection}
-                onSelectEvidence={onSelectEvidence}
-              />
-            ))}
-          </ol>
+          <>
+            <ol className="grounded-statements">
+              {answer.statements.map((statement, index) => (
+                <StatementItem
+                  key={`${index}-${statement.evidence_ids.join(",")}`}
+                  statement={statement}
+                  evidence={answer.evidence}
+                  selection={selection}
+                  onSelectEvidence={onSelectEvidence}
+                />
+              ))}
+            </ol>
+            {demoMode && (
+              <p className="meta" style={{ marginTop: "0.75rem" }}>
+                ※ <code>EV-xxx</code>는 이번 질의에만 부여되는 임시 번호입니다. 동료와 공유할 때는
+                함께 표시된 <strong>문서명 · 청구항 번호 · 페이지 구간</strong>을 기준으로 참조하세요.
+              </p>
+            )}
+          </>
         ) : (
           !answer.insufficient_evidence && (
             <p className="meta">검증된 근거 문장이 반환되지 않았습니다.</p>
@@ -314,12 +345,12 @@ function AnswerPanels({
         {answer.warnings.length > 0 && (
           <ul className="grounded-warnings">
             {answer.warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
+              <li key={warning}>{demoMode ? localizeGroundedWarningKo(warning) : warning}</li>
             ))}
           </ul>
         )}
 
-        <RunSummary answer={answer} />
+        <RunSummary answer={answer} demoMode={demoMode} />
       </section>
 
       {answer.evidence.length > 0 && (
@@ -392,7 +423,12 @@ function StatementItem({
               }
             >
               <span>[{evidenceId}]</span>
-              {entry && <span className="meta"> 청구항 {entry.claim_number} · 원문 보기</span>}
+              {entry && firstSpan && (
+                <span className="meta">
+                  {" "}
+                  청구항 {entry.claim_number} · {firstSpan.page_number}p · 원문 보기
+                </span>
+              )}
             </button>
           );
         })}
@@ -466,7 +502,7 @@ function EvidenceItem({
               type="button"
               data-active={isActive}
               onClick={() => onSelectEvidence(evidence, index)}
-              title="우측 원문 뷰어에서 정확한 구간 하이라이트"
+              title="원문 검증 뷰어에서 정확한 구간 하이라이트"
             >
               {`원문 하이라이트 p${span.locator.page_number}:${span.locator.start_char}-${span.locator.end_char}`}
             </button>
@@ -492,24 +528,23 @@ function RankFact({ label, rank, score }: { label: string; rank: string; score: 
   );
 }
 
-function RunSummary({ answer }: { answer: GroundedAnswer }) {
+function RunSummary({ answer, demoMode }: { answer: GroundedAnswer; demoMode: boolean }) {
   const { retrieval, generation } = answer;
+  const isPreset = generation?.provider === "demo_preset_verified";
+  const engineLabel = !generation
+    ? "모델 호출 생략 (검색 근거 0건)"
+    : isPreset
+      ? `사전 검증 예시 캐시 (실 DB 원문 검증 · ${generation.duration_seconds.toFixed(2)}s)`
+      : `로컬 AI ${generation.provider}/${generation.model} · ${generation.duration_seconds.toFixed(2)}s`;
+
   return (
     <p className="meta grounded-run-summary">
-      {modeLabel(retrieval.mode, retrieval.profile.rrf_k)} · {evidenceSummary(retrieval)}
-      {generation ? (
-        <>
-          {" · "}
-          {generation.provider}/{generation.model} · {generation.duration_seconds.toFixed(2)}s
-          {" · "}
-          {generation.usage.total_tokens === null
-            ? "— tokens"
-            : `${generation.usage.total_tokens} tokens`}
-          {generation.attempts > 1 && ` · ${generation.attempts} attempts`}
-        </>
-      ) : (
-        " · 모델 호출 생략 (검색 근거 0건)"
+      {modeLabel(retrieval.mode, retrieval.profile.rrf_k)} ·{" "}
+      {demoMode ? evidenceSummaryKo(retrieval) : evidenceSummary(retrieval)} · {engineLabel}
+      {generation && !isPreset && generation.usage.total_tokens !== null && (
+        <> · {generation.usage.total_tokens} tokens</>
       )}
+      {generation && generation.attempts > 1 && ` · 재검증 ${generation.attempts}회`}
     </p>
   );
 }

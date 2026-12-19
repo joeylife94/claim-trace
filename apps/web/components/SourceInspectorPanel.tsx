@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import type { DocumentPage, DocumentPageListResponse } from "@/lib/documents";
 import { spanHref } from "@/lib/search";
 
+const FETCH_TIMEOUT_MS = 10_000;
+
 export type SourceSelection = {
   documentId: string;
   documentName: string;
@@ -12,25 +14,38 @@ export type SourceSelection = {
   startChar: number;
   endChar: number;
   badgeLabel?: string;
+  /** Server-verified quote fallback shown immediately if full-page fetch lags or fails. */
+  fallbackQuote?: string;
   /** Monotonic click counter so clicking the same citation re-centers scroll. */
   requestKey?: number;
 };
 
 /**
  * Sticky split-pane original document viewer with exact character-range
- * highlighting. Fetches stored page text through the read-only same-origin
- * proxy and highlights the exact half-open `[startChar, endChar)` interval.
+ * highlighting.
+ *
+ * Accepts SSR-preloaded `initialPagesByDoc` so the first highlighted source
+ * renders immediately with zero loading flash. Subsequent documents are fetched
+ * through the same-origin read-only proxy with an explicit timeout, retry
+ * control, and verified quote fallback.
  */
 export function SourceInspectorPanel({
   selection,
+  initialPagesByDoc = {},
   emptyHint,
 }: {
   selection: SourceSelection | null;
+  initialPagesByDoc?: Record<string, DocumentPage[]>;
   emptyHint?: string;
 }) {
+  const panelRef = useRef<HTMLElement | null>(null);
   const markRef = useRef<HTMLElement | null>(null);
-  const [pagesByDoc, setPagesByDoc] = useState<Record<string, DocumentPage[]>>({});
+  const lastScrolledKeyRef = useRef<number>(0);
+
+  const [pagesByDoc, setPagesByDoc] =
+    useState<Record<string, DocumentPage[]>>(initialPagesByDoc);
   const [fetchError, setFetchError] = useState<{ docId: string; message: string } | null>(null);
+  const [retrySeq, setRetrySeq] = useState(0);
   const [pageOverride, setPageOverride] = useState<{
     selectionKey: string;
     pageNumber: number;
@@ -41,21 +56,25 @@ export function SourceInspectorPanel({
     : "";
 
   const docId = selection?.documentId ?? null;
-  const cachedPages = docId ? pagesByDoc[docId] : undefined;
+  const cachedPages = docId ? (pagesByDoc[docId] ?? initialPagesByDoc[docId]) : undefined;
 
   useEffect(() => {
     if (!docId || cachedPages !== undefined) {
       return;
     }
 
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     let cancelled = false;
+
     fetch(`/api/documents/${docId}/pages`, {
       headers: { Accept: "application/json" },
       cache: "no-store",
+      signal: controller.signal,
     })
       .then(async (res) => {
         if (!res.ok) {
-          throw new Error("원문 페이지를 불러오지 못했습니다.");
+          throw new Error(`HTTP ${res.status}`);
         }
         return (await res.json()) as DocumentPageListResponse;
       })
@@ -64,15 +83,26 @@ export function SourceInspectorPanel({
         setPagesByDoc((prev) => ({ ...prev, [docId]: data.items }));
         setFetchError((prev) => (prev?.docId === docId ? null : prev));
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (cancelled) return;
-        setFetchError({ docId, message: "원문 텍스트를 불러오는 중 오류가 발생했습니다." });
+        const timedOut = err instanceof Error && err.name === "AbortError";
+        setFetchError({
+          docId,
+          message: timedOut
+            ? "원문 페이지 응답이 지연되었습니다. 다시 불러오기를 누르거나 아래 인용문·문서 상세에서 확인하세요."
+            : "원문 텍스트를 불러오는 중 오류가 발생했습니다. 다시 불러오기를 시도해 주세요.",
+        });
+      })
+      .finally(() => {
+        window.clearTimeout(timer);
       });
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [docId, cachedPages]);
+  }, [docId, cachedPages, retrySeq]);
 
   const pages = cachedPages ?? [];
   const activePageNumber =
@@ -91,19 +121,40 @@ export function SourceInspectorPanel({
     }
   }, [selection, selectionKey, activePageNumber, loading, pages.length]);
 
+  // On narrow/mobile viewports where the inspector stacks below the main column,
+  // scroll the viewer into view when the user explicitly clicks a citation tag.
+  useEffect(() => {
+    const reqKey = selection?.requestKey ?? 0;
+    if (!selection || reqKey <= 1 || reqKey === lastScrolledKeyRef.current) return;
+    lastScrolledKeyRef.current = reqKey;
+    if (typeof window !== "undefined" && window.innerWidth <= 980) {
+      panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [selection]);
+
   const currentPage =
     pages.find((page) => page.page_number === activePageNumber) ?? pages[0] ?? null;
 
   const isHighlightedPage =
     selection !== null && currentPage !== null && currentPage.page_number === selection.pageNumber;
 
+  function handleRetry() {
+    if (!docId) return;
+    setFetchError(null);
+    setRetrySeq((seq) => seq + 1);
+  }
+
   return (
-    <aside className="panel source-inspector" aria-labelledby="source-inspector-heading">
+    <aside
+      ref={panelRef}
+      className="panel source-inspector"
+      aria-labelledby="source-inspector-heading"
+    >
       <div className="panel-header">
         <h2 id="source-inspector-heading">원문 검증 뷰어</h2>
         {selection && (
           <span className="badge" data-tone="ok">
-            {selection.badgeLabel ?? `p${selection.pageNumber}`}
+            {selection.badgeLabel ?? `${selection.pageNumber}p`}
           </span>
         )}
       </div>
@@ -113,7 +164,7 @@ export function SourceInspectorPanel({
           <p className="inspector-empty-title">원클릭 원문 위치 하이라이트</p>
           <p className="meta">
             {emptyHint ??
-              "좌측 답변의 [EV-xxx] 근거 태그나 매칭 구간을 클릭하면, 해당 특허 원문 페이지로 즉시 이동해 정확한 문장을 하이라이트합니다."}
+              "답변의 [EV-xxx] 근거 태그나 매칭 구간 버튼을 클릭하면, 해당 특허 원문 페이지가 열리고 정확한 문장 구간이 하이라이트됩니다."}
           </p>
         </div>
       ) : (
@@ -158,13 +209,38 @@ export function SourceInspectorPanel({
           )}
 
           {loading ? (
-            <p className="notice" role="status">
-              원문 페이지를 불러오는 중입니다…
-            </p>
+            <div className="inspector-fallback-box">
+              <p className="notice" role="status" style={{ marginTop: 0 }}>
+                원문 전체 페이지를 불러오는 중입니다…
+              </p>
+              {selection.fallbackQuote && (
+                <>
+                  <p className="meta" style={{ marginTop: "0.75rem" }}>
+                    먼저 확인 가능한 서버 검증 인용문:
+                  </p>
+                  <blockquote className="evidence-quote">{selection.fallbackQuote}</blockquote>
+                </>
+              )}
+            </div>
           ) : error ? (
-            <p className="notice" data-tone="error">
-              {error}
-            </p>
+            <div className="inspector-fallback-box">
+              <p className="notice" data-tone="error" style={{ marginTop: 0 }}>
+                {error}
+              </p>
+              <div className="actions">
+                <button type="button" onClick={handleRetry}>
+                  원문 다시 불러오기
+                </button>
+              </div>
+              {selection.fallbackQuote && (
+                <>
+                  <p className="meta" style={{ marginTop: "0.75rem" }}>
+                    서버에 저장된 해당 구간 인용문:
+                  </p>
+                  <blockquote className="evidence-quote">{selection.fallbackQuote}</blockquote>
+                </>
+              )}
+            </div>
           ) : currentPage ? (
             <pre className="page-text inspector-page-text">
               <InspectorHighlightedText

@@ -6,7 +6,7 @@ import { INITIAL_COMPARE_STATE, type CompareClaimsState } from "@/lib/action-sta
 import { getClaims } from "@/lib/claims";
 import { compareClaims } from "@/lib/compare";
 import { IS_DEMO_MODE, loadDemoPresets } from "@/lib/demo";
-import { listDocuments } from "@/lib/documents";
+import { getDocumentPages, listDocuments, type DocumentPage } from "@/lib/documents";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +21,7 @@ export default async function ComparePage({
   }>;
 }) {
   const params = await searchParams;
-  const [documents, presets] = await Promise.all([
+  const [allDocuments, presets] = await Promise.all([
     listDocuments(100)
       .then((res) => res.items.filter((doc) => doc.status === "completed"))
       .catch(() => []),
@@ -29,6 +29,15 @@ export default async function ComparePage({
   ]);
 
   const demoMode = IS_DEMO_MODE || Boolean(presets?.demo_mode);
+  const demoDocIds = new Set(
+    (presets?.documents ?? []).map((item) => item.document_id).filter(Boolean) as string[],
+  );
+  const documents =
+    demoMode && demoDocIds.size > 0
+      ? allDocuments.filter(
+          (doc) => demoDocIds.has(doc.id) || doc.id === params.target || doc.id === params.ref,
+        )
+      : allDocuments;
 
   if (!demoMode && !params.preset) {
     const comparisonDocuments: ComparisonDocument[] = await Promise.all(
@@ -96,6 +105,8 @@ export default async function ComparePage({
     targetClaimNumber,
   };
 
+  const initialPagesByDoc: Record<string, DocumentPage[]> = {};
+
   if (
     params.preset === "claim-compare" &&
     targetDocumentId &&
@@ -123,6 +134,21 @@ export default async function ComparePage({
         mode: "hybrid",
         topK: 5,
       };
+      // Preload both target and reference pages during SSR so switching
+      // highlights between target and reference claims renders instantly.
+      const loaded = await Promise.all(
+        [targetDocumentId, referenceDocumentId].map(async (docId) => ({
+          docId,
+          pages: await getDocumentPages(docId)
+            .then((res) => res.items)
+            .catch(() => []),
+        })),
+      );
+      for (const item of loaded) {
+        if (item.pages.length > 0) {
+          initialPagesByDoc[item.docId] = item.pages;
+        }
+      }
     } else {
       initialState = {
         ...initialState,
@@ -143,13 +169,14 @@ export default async function ComparePage({
         </h1>
         <p className="tagline">
           기준 특허의 저장된 청구항 원문을 그대로 사용해 지정된 참조 특허 1건 내부에서만 대응 청구항을
-          탐색합니다. 결과 구간을 클릭하면 우측 원문 뷰어에서 해당 페이지와 문장이 즉시 하이라이트됩니다.
+          탐색합니다. 결과 구간을 클릭하면 원문 검증 뷰어에서 해당 페이지와 문장이 즉시 하이라이트됩니다.
         </p>
 
         <CompareWorkspace
           documents={documents}
           initialState={initialState}
           initialTargetClaims={initialTargetClaims}
+          initialPagesByDoc={initialPagesByDoc}
           demoMode={demoMode}
         />
 

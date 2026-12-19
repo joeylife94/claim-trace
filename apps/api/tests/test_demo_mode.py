@@ -249,3 +249,22 @@ async def test_seed_demo_idempotent_and_presets_verified_end_to_end(
         # Reference document filename sanity check.
         ref_doc = client.get(f"/api/v1/documents/{ref_id}").json()
         assert ref_doc["original_filename"] == REFERENCE_BATTERY_PATENT.filename
+
+    # Non-demo documents are preserved by default and removed only with prune_non_demo=True.
+    pilot_app = create_app(
+        _demo_settings(storage_root, demo_mode=False, database_url=integration_database_url)
+    )
+    with TestClient(pilot_app) as pilot_client:
+        extra = pilot_client.post(
+            "/api/v1/documents",
+            files={"file": ("stale-eval-doc.pdf", build_text_pdf(), "application/pdf")},
+        )
+        assert extra.status_code == 201
+        assert len(pilot_client.get("/api/v1/documents").json()["items"]) == len(DEMO_PATENTS) + 1
+
+    assert await seed_demo(settings=settings, prune_non_demo=True) == 0
+
+    with TestClient(app) as client:
+        remaining = client.get("/api/v1/documents").json()["items"]
+        assert len(remaining) == len(DEMO_PATENTS)
+        assert all(doc["original_filename"] != "stale-eval-doc.pdf" for doc in remaining)

@@ -120,7 +120,7 @@ export default async function DocumentDetailPage({
           readOnly={demoMode}
         />
 
-        {indexed && (
+        {indexed && !demoMode && (
           <section className="panel" aria-labelledby="analysis-actions-heading">
             <div className="panel-header">
               <h2 id="analysis-actions-heading">Analyze this document</h2>
