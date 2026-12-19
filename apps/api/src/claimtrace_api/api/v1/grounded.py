@@ -20,9 +20,11 @@ from fastapi import APIRouter, Depends
 
 from claimtrace_api.api.deps import (
     GroundedGenerationServiceDep,
+    SessionDep,
     SettingsDep,
     enforce_demo_rate_limit,
 )
+from claimtrace_api.demo.scope import scope_demo_document_ids
 from claimtrace_api.schemas.errors import ApiErrorResponse
 from claimtrace_api.schemas.grounded import (
     GroundedAnswerRequest,
@@ -71,12 +73,16 @@ router = APIRouter(prefix="/grounded", tags=["grounded"])
 async def grounded_answer(
     request: GroundedAnswerRequest,
     service: GroundedGenerationServiceDep,
+    session: SessionDep,
     settings: SettingsDep,
 ) -> GroundedAnswerResponse:
+    scoped_ids = await scope_demo_document_ids(
+        request.document_ids, session=session, settings=settings
+    )
     answer = await service.answer(
         query=request.query,
         mode=request.mode,
-        document_ids=request.document_ids or None,
+        document_ids=scoped_ids,
         # The schema's ceiling is absolute; this lets an operator lower it
         # further without redeploying a schema.
         top_k=min(request.top_k, settings.search_top_k_max),

@@ -1,9 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useState } from "react";
-import { useFormStatus } from "react-dom";
-import { askGroundedAction } from "@/app/grounded/actions";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { EnterpriseAddonBadges } from "@/components/EnterpriseAddonBadges";
 import { SourceInspectorPanel, type SourceSelection } from "@/components/SourceInspectorPanel";
 import type { GroundedAnswerState } from "@/lib/action-state";
@@ -28,22 +27,14 @@ import {
   type GroundedEvidence,
   type GroundedStatement,
 } from "@/lib/grounded";
-import { RETRIEVAL_MODES, formatRank, formatScore, modeLabel, spanHref } from "@/lib/search";
-
-function AskButton({ demoMode }: { demoMode: boolean }) {
-  const { pending } = useFormStatus();
-  return (
-    <button type="submit" className="primary-button" disabled={pending}>
-      {pending
-        ? demoMode
-          ? "로컬 AI 근거 검증 중…"
-          : "Answering…"
-        : demoMode
-          ? "직접 질의 실행"
-          : "Ask"}
-    </button>
-  );
-}
+import {
+  RETRIEVAL_MODES,
+  formatRank,
+  formatScore,
+  modeLabel,
+  spanHref,
+  type RetrievalMode,
+} from "@/lib/search";
 
 function firstSelectionFromAnswer(answer: GroundedAnswer | null): SourceSelection | null {
   if (!answer || answer.evidence.length === 0) return null;
@@ -62,36 +53,89 @@ function firstSelectionFromAnswer(answer: GroundedAnswer | null): SourceSelectio
   };
 }
 
+function generationSourceBadge(answer: GroundedAnswer): {
+  label: string;
+  tone: "ok" | "warn";
+} {
+  if (!answer.generation) {
+    return { label: "검색 근거 없음 (모델 호출 생략)", tone: "warn" };
+  }
+  if (answer.generation.provider === "demo_preset_verified") {
+    return { label: "사전 검증 예시 (즉시 응답)", tone: "warn" };
+  }
+  if (answer.generation.provider === "fake") {
+    return { label: "테스트 응답 (fake provider)", tone: "warn" };
+  }
+  return { label: "실시간 로컬 AI 생성", tone: "ok" };
+}
+
 /**
  * Evidence-grounded Q&A workspace with live split-pane source highlighting.
  *
- * Every statement carries server-issued opaque `[EV-xxx]` tags. Clicking any
- * tag immediately loads the exact document page in the source inspector and
- * highlights `[start_char, end_char)`. Plain text only — never HTML.
+ * State is explicitly synchronised to `routeKey` / `initialState` and every
+ * async live query is guarded by an AbortController + monotonic request id so
+ * scenario transitions, rapid clicks, back/forward navigation, and out-of-order
+ * slow responses never overwrite the active scenario with stale state.
  */
 export function GroundedAnswerPanel({
+  routeKey = "",
+  rawPresetParam = "",
+  activePresetId = null,
   documents,
   initialState,
   initialPagesByDoc = {},
   demoMode = false,
   groundedPresets = [],
 }: {
+  routeKey?: string;
+  rawPresetParam?: string;
+  activePresetId?: string | null;
   documents: DocumentRecord[];
   initialState: GroundedAnswerState;
   initialPagesByDoc?: Record<string, DocumentPage[]>;
   demoMode?: boolean;
   groundedPresets?: DemoScenario[];
 }) {
-  const [state, formAction] = useActionState<GroundedAnswerState, FormData>(
-    askGroundedAction,
-    initialState,
-  );
+  const searchParams = useSearchParams();
+  const urlPreset = searchParams.get("preset") ?? "";
+  // Compare raw URL preset against SSR's rawPresetParam so unknown/stale
+  // ?preset= values never deadlock on a permanent loading screen.
+  const isRouteTransitioning = urlPreset !== rawPresetParam;
+
+  const [state, setState] = useState<GroundedAnswerState>(initialState);
+  const [questionInput, setQuestionInput] = useState(initialState.question);
+  const [modeInput, setModeInput] = useState<RetrievalMode>(initialState.mode);
+  const [documentInput, setDocumentInput] = useState(initialState.documentId);
+  const [topKInput, setTopKInput] = useState<number>(initialState.topK);
+  const [isPending, setIsPending] = useState(false);
 
   const [manualSelection, setManualSelection] = useState<{
     answerRef: GroundedAnswer | null;
     selection: SourceSelection;
   } | null>(null);
   const [clickSeq, setClickSeq] = useState(1);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const activeRequestIdRef = useRef<number>(0);
+
+  // Abort any in-flight query if the component unmounts, routeKey changes, or
+  // browser Back/Forward updates URL query params before RSC completes.
+  useEffect(() => {
+    if (isRouteTransitioning) {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      activeRequestIdRef.current += 1;
+    }
+  }, [isRouteTransitioning]);
+
+  useEffect(() => {
+    const requestCounter = activeRequestIdRef;
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      requestCounter.current += 1;
+    };
+  }, [routeKey]);
 
   const selection =
     manualSelection?.answerRef === state.answer
@@ -118,6 +162,126 @@ export function GroundedAnswerPanel({
     });
   }
 
+  function handlePresetNavigate(scenarioId: string) {
+    // Cancel any live in-flight request immediately before Next.js route transition.
+    abortRef.current?.abort();
+    abortRef.current = null;
+    activeRequestIdRef.current += 1;
+    setIsPending(false);
+    // If clicking the already-selected preset after typing/submitting a custom
+    // query, restore the preset's SSR initial state cleanly.
+    if (scenarioId === activePresetId && state.question !== initialState.question) {
+      setState(initialState);
+      setQuestionInput(initialState.question);
+      setModeInput(initialState.mode);
+      setDocumentInput(initialState.documentId);
+      setTopKInput(initialState.topK);
+      setManualSelection(null);
+    }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    const trimmed = questionInput.trim();
+    const echo = {
+      question: questionInput,
+      mode: modeInput,
+      documentId: documentInput,
+      topK: topKInput,
+    };
+
+    if (trimmed.length === 0) {
+      setState({ status: "error", message: "질문을 입력해 주세요.", answer: null, ...echo });
+      return;
+    }
+    if (questionInput.length > MAX_QUESTION_LENGTH) {
+      setState({
+        status: "error",
+        message: `질문은 최대 ${MAX_QUESTION_LENGTH}자까지 입력할 수 있습니다.`,
+        answer: null,
+        ...echo,
+      });
+      return;
+    }
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const requestId = activeRequestIdRef.current + 1;
+    activeRequestIdRef.current = requestId;
+
+    setIsPending(true);
+    setManualSelection(null);
+
+    try {
+      const response = await fetch("/api/grounded/answers", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          query: questionInput,
+          mode: modeInput,
+          top_k: topKInput,
+          ...(documentInput ? { document_ids: [documentInput] } : {}),
+        }),
+        cache: "no-store",
+        signal: controller.signal,
+      });
+
+      if (controller.signal.aborted || requestId !== activeRequestIdRef.current) {
+        return;
+      }
+
+      if (!response.ok) {
+        let detail = `질의 요청이 실패했습니다 (HTTP ${response.status}).`;
+        try {
+          const errorBody = (await response.json()) as { detail?: string };
+          if (typeof errorBody.detail === "string" && errorBody.detail.trim()) {
+            detail = errorBody.detail;
+          }
+        } catch {
+          // Keep status-based message when response body is not JSON.
+        }
+        setState({ status: "error", message: detail, answer: null, ...echo });
+        return;
+      }
+
+      const answer = (await response.json()) as GroundedAnswer;
+      if (controller.signal.aborted || requestId !== activeRequestIdRef.current) {
+        return;
+      }
+
+      const message = answer.insufficient_evidence
+        ? "문서 근거 부족으로 답변을 보류했습니다."
+        : `인용 위치 연결 완료: 문장 ${answer.statements.length}건, 원문 근거 청구항 ${answer.evidence.length}건을 연결했습니다.`;
+
+      setState({ status: "answered", message, answer, ...echo });
+    } catch (err: unknown) {
+      if (controller.signal.aborted || requestId !== activeRequestIdRef.current) {
+        return;
+      }
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
+      setState({
+        status: "error",
+        message: "질의 처리 중 네트워크 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+        answer: null,
+        ...echo,
+      });
+    } finally {
+      if (requestId === activeRequestIdRef.current) {
+        setIsPending(false);
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+        }
+      }
+    }
+  }
+
   return (
     <div className="workspace-split">
       <div className="workspace-main">
@@ -130,41 +294,57 @@ export function GroundedAnswerPanel({
               </span>
             </div>
             <div className="preset-pill-row">
-              {groundedPresets.map((scenario) => (
-                <Link
-                  key={scenario.id}
-                  href={scenarioHref(scenario)}
-                  className="preset-pill"
-                  data-active={scenario.query === state.question}
-                >
-                  <strong>{scenario.badge}</strong>
-                  <span>{scenario.title}</span>
-                </Link>
-              ))}
+              {groundedPresets.map((scenario) => {
+                const isActive =
+                  activePresetId !== null
+                    ? activePresetId === scenario.id && state.question === scenario.query
+                    : scenario.query === state.question;
+                return (
+                  <Link
+                    key={scenario.id}
+                    href={scenarioHref(scenario)}
+                    prefetch={false}
+                    onClick={() => handlePresetNavigate(scenario.id)}
+                    className="preset-pill"
+                    data-active={isActive}
+                  >
+                    <strong>{scenario.badge}</strong>
+                    <span>{scenario.title}</span>
+                  </Link>
+                );
+              })}
             </div>
           </section>
         )}
 
-        <section className="panel" aria-labelledby="ask-heading">
+        {isRouteTransitioning ? (
+          <section className="panel" aria-live="polite">
+            <p className="notice" role="status" style={{ marginTop: 0 }}>
+              선택한 시나리오 상태를 불러오는 중입니다…
+            </p>
+          </section>
+        ) : (
+          <>
+            <section className="panel" aria-labelledby="ask-heading">
           <div className="panel-header">
             <h2 id="ask-heading">
               {demoMode ? "직접 질의 (로컬 온프레미스 AI 실시간 추론)" : "Ask a question"}
             </h2>
             {demoMode && (
               <span className="badge" data-tone="ok">
-                미인용 문장 차단
+                근거 태그 강제 연결
               </span>
             )}
           </div>
 
-          <form action={formAction} className="search-form">
+          <form onSubmit={handleSubmit} className="search-form">
             <label className="search-field">
               <span>{demoMode ? "질문 내용" : "Question"}</span>
               <input
                 type="text"
                 name="question"
-                key={state.question}
-                defaultValue={state.question}
+                value={questionInput}
+                onChange={(event) => setQuestionInput(event.target.value)}
                 maxLength={MAX_QUESTION_LENGTH}
                 placeholder="예: 배터리 모듈 간 온도 편차 임계치는 몇 도인가요?"
                 autoComplete="off"
@@ -175,7 +355,11 @@ export function GroundedAnswerPanel({
             <div className="search-controls">
               <label className="search-field field-compact">
                 <span>{demoMode ? "검색 방식" : "Mode"}</span>
-                <select name="mode" defaultValue={state.mode}>
+                <select
+                  name="mode"
+                  value={modeInput}
+                  onChange={(event) => setModeInput(event.target.value as RetrievalMode)}
+                >
                   {RETRIEVAL_MODES.map((mode) => (
                     <option key={mode} value={mode}>
                       {mode}
@@ -186,7 +370,11 @@ export function GroundedAnswerPanel({
 
               <label className="search-field">
                 <span>{demoMode ? "대상 문서" : "Document"}</span>
-                <select name="documentId" defaultValue={state.documentId}>
+                <select
+                  name="documentId"
+                  value={documentInput}
+                  onChange={(event) => setDocumentInput(event.target.value)}
+                >
                   <option value="">{demoMode ? "전체 탑재 문서" : "All documents"}</option>
                   {documents.map((document) => (
                     <option key={document.id} value={document.id}>
@@ -198,7 +386,11 @@ export function GroundedAnswerPanel({
 
               <label className="search-field field-compact">
                 <span>{demoMode ? "참고 근거 수" : "Evidence"}</span>
-                <select name="topK" defaultValue={String(state.topK)}>
+                <select
+                  name="topK"
+                  value={String(topKInput)}
+                  onChange={(event) => setTopKInput(Number(event.target.value))}
+                >
                   {GROUNDED_TOP_K_CHOICES.map((choice) => (
                     <option key={choice} value={choice}>
                       {choice}
@@ -207,7 +399,15 @@ export function GroundedAnswerPanel({
                 </select>
               </label>
 
-              <AskButton demoMode={demoMode} />
+              <button type="submit" className="primary-button" disabled={isPending}>
+                {isPending
+                  ? demoMode
+                    ? "로컬 AI 근거 검증 중…"
+                    : "Answering…"
+                  : demoMode
+                    ? "직접 질의 실행"
+                    : "Ask"}
+              </button>
             </div>
           </form>
 
@@ -228,13 +428,15 @@ export function GroundedAnswerPanel({
           )}
         </section>
 
-        {state.answer && (
-          <AnswerPanels
-            answer={state.answer}
-            demoMode={demoMode}
-            selection={selection}
-            onSelectEvidence={openEvidenceSpan}
-          />
+            {state.answer && (
+              <AnswerPanels
+                answer={state.answer}
+                demoMode={demoMode}
+                selection={selection}
+                onSelectEvidence={openEvidenceSpan}
+              />
+            )}
+          </>
         )}
 
         {demoMode && (
@@ -248,7 +450,7 @@ export function GroundedAnswerPanel({
       </div>
 
       <SourceInspectorPanel
-        selection={selection}
+        selection={isRouteTransitioning ? null : selection}
         initialPagesByDoc={initialPagesByDoc}
         emptyHint="답변 문장의 [EV-xxx] 근거 태그를 클릭하면 해당 특허 원문 페이지가 열리고 정확한 문장 구간이 하이라이트됩니다."
       />
@@ -267,7 +469,7 @@ function AnswerPanels({
   selection: SourceSelection | null;
   onSelectEvidence: (evidence: GroundedEvidence, spanIndex?: number) => void;
 }) {
-  const isPresetCache = answer.generation?.provider === "demo_preset_verified";
+  const sourceBadge = generationSourceBadge(answer);
 
   return (
     <>
@@ -276,8 +478,8 @@ function AnswerPanels({
           <h2 id="answer-heading">{demoMode ? "답변 및 근거 연결 결과" : "Answer"}</h2>
           <div className="badge-row">
             {demoMode && (
-              <span className="badge" data-tone={isPresetCache ? "warn" : "ok"}>
-                {isPresetCache ? "사전 검증 예시 (즉시 응답)" : "실시간 로컬 AI 생성"}
+              <span className="badge" data-tone={sourceBadge.tone}>
+                {sourceBadge.label}
               </span>
             )}
             {answer.insufficient_evidence ? (
@@ -309,8 +511,8 @@ function AnswerPanels({
             {demoMode && (
               <p className="meta" style={{ marginTop: "0.4rem" }}>
                 ClaimTrace는 서버가 발급한 원문 근거(<code>EV-xxx</code>)에 연결되지 않는 문장은
-                출력 단계에서 차단합니다. 근거가 불충분하면 그럴듯한 수치를 지어내는 대신 보류
-                상태(<code>{answer.insufficient_reason ?? "insufficient_evidence"}</code>)를 명시합니다.
+                출력 단계에서 차단합니다. 근거가 불충분하면 수치를 추측하는 대신 보류 상태(
+                <code>{answer.insufficient_reason ?? "insufficient_evidence"}</code>)를 명시합니다.
               </p>
             )}
           </div>
@@ -338,7 +540,7 @@ function AnswerPanels({
           </>
         ) : (
           !answer.insufficient_evidence && (
-            <p className="meta">검증된 근거 문장이 반환되지 않았습니다.</p>
+            <p className="meta">인용 근거에 연결된 문장이 반환되지 않았습니다.</p>
           )
         )}
 
@@ -531,11 +733,14 @@ function RankFact({ label, rank, score }: { label: string; rank: string; score: 
 function RunSummary({ answer, demoMode }: { answer: GroundedAnswer; demoMode: boolean }) {
   const { retrieval, generation } = answer;
   const isPreset = generation?.provider === "demo_preset_verified";
+  const isFake = generation?.provider === "fake";
   const engineLabel = !generation
     ? "모델 호출 생략 (검색 근거 0건)"
     : isPreset
       ? `사전 검증 예시 캐시 (실 DB 원문 검증 · ${generation.duration_seconds.toFixed(2)}s)`
-      : `로컬 AI ${generation.provider}/${generation.model} · ${generation.duration_seconds.toFixed(2)}s`;
+      : isFake
+        ? `테스트 응답 (${generation.provider}/${generation.model} · ${generation.duration_seconds.toFixed(2)}s)`
+        : `로컬 AI ${generation.provider}/${generation.model} · ${generation.duration_seconds.toFixed(2)}s`;
 
   return (
     <p className="meta grounded-run-summary">

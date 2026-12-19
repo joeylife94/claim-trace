@@ -17,7 +17,7 @@ const UPLOAD_MAX_BYTES = Number(process.env.NEXT_PUBLIC_UPLOAD_MAX_BYTES ?? 20 *
 
 export default async function DocumentsPage() {
   const [rawDocuments, presets] = await Promise.all([
-    listDocuments().catch(() => null),
+    listDocuments(100).catch(() => null),
     loadDemoPresets(),
   ]);
   const demoMode = IS_DEMO_MODE || Boolean(presets?.demo_mode);

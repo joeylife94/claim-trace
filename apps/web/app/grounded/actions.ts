@@ -45,8 +45,8 @@ export async function askGroundedAction(
   const { answer } = outcome;
 
   const message = answer.insufficient_evidence
-    ? "문서 근거 부족으로 답변을 보류했습니다. (환각 차단 작동)"
-    : `검증된 문장 ${answer.statements.length}건, 원문 근거 청구항 ${answer.evidence.length}건을 연결했습니다.`;
+    ? "문서 근거 부족으로 답변을 보류했습니다."
+    : `인용 위치 연결 완료: 문장 ${answer.statements.length}건, 원문 근거 청구항 ${answer.evidence.length}건을 연결했습니다.`;
 
   return { status: "answered", message, answer, ...echo };
 }

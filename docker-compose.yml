@@ -121,6 +121,7 @@ services:
       DEMO_MODE: ${DEMO_MODE:-false}
       DEMO_RATE_LIMIT_MAX_REQUESTS: ${DEMO_RATE_LIMIT_MAX_REQUESTS:-30}
       DEMO_RATE_LIMIT_WINDOW_SECONDS: ${DEMO_RATE_LIMIT_WINDOW_SECONDS:-60}
+      DEMO_ALLOWED_DOCUMENT_IDS: ${DEMO_ALLOWED_DOCUMENT_IDS:-}
     # Lets the API reach an Ollama running on the host at
     # host.docker.internal. Docker Desktop provides the name already; this line
     # is what makes the same configuration work on Linux.

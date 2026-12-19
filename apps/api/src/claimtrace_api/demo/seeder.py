@@ -1,0 +1,113 @@
+"""Idempotent, strictly non-destructive demo corpus seeder (V1-DEMO).
+
+Lives inside the installable ``claimtrace_api`` package so local runs, Docker
+containers, and GitHub Actions CI all import the exact same module without
+relying on brittle relative filesystem parent paths.
+
+This module NEVER deletes or truncates existing database rows. Demo isolation
+is enforced on the backend access layer (:mod:`claimtrace_api.demo.scope`)
+rather than through destructive database cleanup.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from claimtrace_api.core.config import Settings, get_settings
+from claimtrace_api.db.session import create_engine, create_session_factory, session_scope
+from claimtrace_api.demo.corpus import DEMO_PATENTS, build_demo_pdf
+from claimtrace_api.main import build_embedding_provider
+from claimtrace_api.parsing.claims.korean_rules import KoreanRuleBasedClaimParser
+from claimtrace_api.parsing.pymupdf_parser import PyMuPDFDocumentParser
+from claimtrace_api.services.claim_indexing import ClaimIndexingService
+from claimtrace_api.services.claim_parsing import ClaimParsingService
+from claimtrace_api.services.ingestion import DocumentIngestionService, UploadPayload
+from claimtrace_api.storage.local import LocalFileStorage
+
+
+def load_demo_payloads(pdf_dir: Path | None = None) -> list[UploadPayload]:
+    """Load either the deterministic built-in demo PDFs or PDFs from ``pdf_dir``."""
+    if pdf_dir is None:
+        return [
+            UploadPayload(
+                filename=spec.filename,
+                content_type="application/pdf",
+                data=build_demo_pdf(spec),
+            )
+            for spec in DEMO_PATENTS
+        ]
+
+    if not pdf_dir.is_dir():
+        raise SystemExit(f"Error: --pdf-dir is not a directory: {pdf_dir}")
+
+    pdf_files = sorted(path for path in pdf_dir.iterdir() if path.suffix.lower() == ".pdf")
+    if not pdf_files:
+        raise SystemExit(f"Error: no .pdf files found in {pdf_dir}")
+
+    return [
+        UploadPayload(
+            filename=path.name,
+            content_type="application/pdf",
+            data=path.read_bytes(),
+        )
+        for path in pdf_files
+    ]
+
+
+async def seed_demo(
+    *,
+    pdf_dir: Path | None = None,
+    settings: Settings | None = None,
+) -> int:
+    """Idempotently ingest, parse, and index demo PDFs without deleting any rows."""
+    active_settings = settings or get_settings()
+    active_settings.storage_root.mkdir(parents=True, exist_ok=True)
+
+    payloads = load_demo_payloads(pdf_dir)
+    engine = create_engine(active_settings)
+    session_factory = create_session_factory(engine)
+    storage = LocalFileStorage(active_settings.storage_root)
+    doc_parser = PyMuPDFDocumentParser()
+    claim_parser = KoreanRuleBasedClaimParser()
+    embedding_provider = build_embedding_provider(active_settings)
+
+    print(
+        f"[seed-demo] Starting idempotent seed ({len(payloads)} PDFs, "
+        f"embedding_provider={active_settings.embedding_provider})"
+    )
+
+    try:
+        for payload in payloads:
+            async for session in session_scope(session_factory):
+                ingestion_service = DocumentIngestionService(
+                    session=session,
+                    storage=storage,
+                    parser=doc_parser,
+                    settings=active_settings,
+                )
+                parsing_service = ClaimParsingService(session=session, parser=claim_parser)
+                indexing_service = ClaimIndexingService(
+                    session=session, provider=embedding_provider
+                )
+
+                ingest_outcome = await ingestion_service.ingest(payload)
+                document = ingest_outcome.document
+                ingest_state = "created" if ingest_outcome.created else "existing"
+
+                parse_outcome = await parsing_service.parse(document)
+                parse_state = "created" if parse_outcome.created else "existing"
+
+                index_outcome = await indexing_service.index(document)
+                index_state = "created" if index_outcome.created else "existing"
+
+                print(
+                    f"  - {document.original_filename} | id={document.id} | "
+                    f"ingest={ingest_state} ({document.page_count}p) | "
+                    f"parse={parse_state} ({parse_outcome.result.claim_count} claims) | "
+                    f"index={index_state} ({index_outcome.run.indexed_claim_count} indexed)"
+                )
+    finally:
+        await engine.dispose()
+
+    print("[seed-demo] Done.")
+    return 0

@@ -184,11 +184,31 @@ def validate_draft(
             dropped += 1
             continue
 
-        statements.append(
-            ValidatedStatement(
-                text=text,
-                evidence_ids=_validate_evidence_ids(statement.evidence_ids, catalog, limits),
-            )
+        evidence_ids = _validate_evidence_ids(statement.evidence_ids, catalog, limits)
+
+        if draft.insufficient_evidence and _is_negative_absence_claim(text):
+            dropped += 1
+            continue
+
+        _check_numeric_grounding(text, evidence_ids, catalog)
+        statements.append(ValidatedStatement(text=text, evidence_ids=evidence_ids))
+
+    if (
+        not draft.insufficient_evidence
+        and statements
+        and all(_is_negative_absence_claim(statement.text) for statement in statements)
+    ):
+        raise GroundedOutputError(
+            GroundedViolation.CONTRADICTORY_INSUFFICIENCY,
+            message=(
+                "The model reported sufficient evidence while only stating that "
+                "the requested information is absent."
+            ),
+            feedback=(
+                "if the requested information is not stated in the supplied evidence, "
+                "set insufficient_evidence to true with insufficient_reason "
+                "evidence_not_specific_enough and return supported_statements as []"
+            ),
         )
 
     if not draft.insufficient_evidence and not statements:
@@ -339,6 +359,87 @@ def _is_filler(text: str) -> bool:
     if _content_length(text) < _MIN_CONTENT_CHARACTERS:
         return True
     return _FILLER_PHRASES.match(text) is not None
+
+
+#: Contrastive markers indicating a statement mixes a factual claim with an
+#: absence caveat (e.g. "Claim 1 says X, although Y is not specified"). Such
+#: mixed partial-fact statements must NOT be stripped by the absence filter.
+_CONTRASTIVE_CLAUSE_RE = re.compile(
+    r"(?:으나|지만|그러나|반면|다만|although|though|however|while|whereas|\bbut\b)",
+    re.IGNORECASE,
+)
+
+#: Standalone statements whose only assertion is that a requested specification
+#: or value is not specified/present in the text (as opposed to a genuine
+#: technical negative claim limitation like "외부 배관이 포함되지 않는다").
+_NEGATIVE_ABSENCE_PHRASES = re.compile(
+    r"(?:"
+    r"(?:규정|명시|기재|언급|제시|설명|정의)\s*되어\s*있지\s*않"
+    r"|(?:규정|명시|기재|언급|제시|설명|정의)\s*되지\s*않"
+    r"|(?:내용|정보|수치|기준|값|조성|사용량|기간|연수)(?:은|는|이|가)?\s*"
+    r"(?:없습니다|없다|확인되지\s*않|찾을\s*수\s*없)"
+    r"|does\s+not\s+(?:specify|mention|state|disclose|define)"
+    r"|is\s+not\s+(?:specified|mentioned|stated|disclosed|defined)"
+    r"|are\s+not\s+(?:specified|mentioned|stated|disclosed|defined)"
+    r"|no\s+(?:information|mention|specification)\s+(?:is\s+)?(?:provided|found|available)"
+    r")",
+    re.IGNORECASE,
+)
+
+#: Numeric quantities that must appear literally in at least one cited evidence
+#: block: either a multi-digit number (2+ digits, excluding claim/EV refs) or a
+#: number attached to a measurement/quantity unit.
+_MEASUREMENT_UNIT = (
+    r"(?:℃|°C|°|%|ppm|ppb|mTorr|Torr|kPa|MPa|Pa|bar|RPM|kHz|MHz|GHz|Hz|"
+    r"mV|kV|V|mA|A|kW|MW|W|mm|cm|nm|μm|kg|mg|mL|년|개월|시간|도)"
+)
+_NUMERIC_QUANTITY_RE = re.compile(
+    rf"(?<![A-Za-z0-9._-])(?P<num>\d+(?:,\d{{3}})*(?:\.\d+)?)\s*(?P<unit>{_MEASUREMENT_UNIT})?"
+)
+_CLAIM_REF_PREFIX_RE = re.compile(r"(?:청구항|제|claim|ev-)\s*$", re.IGNORECASE)
+
+
+def _is_negative_absence_claim(text: str) -> bool:
+    """Whether a statement is a standalone absence claim without a partial factual clause."""
+    if _CONTRASTIVE_CLAUSE_RE.search(text) is not None:
+        return False
+    return _NEGATIVE_ABSENCE_PHRASES.search(text) is not None
+
+
+def _check_numeric_grounding(
+    text: str, evidence_ids: tuple[str, ...], catalog: EvidenceCatalog
+) -> None:
+    """Reject statements that introduce numeric values absent from their cited claims."""
+    cited_corpus = "\n".join(
+        unicodedata.normalize("NFKC", catalog.get(eid).candidate.text)
+        for eid in evidence_ids
+        if catalog.contains(eid)
+    )
+    cited_compact = cited_corpus.replace(",", "")
+    normalised = unicodedata.normalize("NFKC", text)
+
+    for match in _NUMERIC_QUANTITY_RE.finditer(normalised):
+        raw_num = match.group("num")
+        unit = match.group("unit")
+        compact_num = raw_num.replace(",", "")
+        prefix = normalised[max(0, match.start() - 12) : match.start()]
+        if _CLAIM_REF_PREFIX_RE.search(prefix):
+            continue
+        # Only enforce on numbers with >= 2 digits or an explicit measurement unit
+        # so ordinary small counts ("두", "1개", "2종") are not falsely flagged.
+        digits_only = compact_num.replace(".", "")
+        if len(digits_only) < 2 and not unit:
+            continue
+        if compact_num not in cited_compact and raw_num not in cited_corpus:
+            raise GroundedOutputError(
+                GroundedViolation.UNCITED_STATEMENT,
+                message="The model stated a numeric value that is not in the cited evidence.",
+                feedback=(
+                    "you wrote a numeric value that does not appear in the cited evidence; "
+                    "never invent numbers, and set insufficient_evidence to true with "
+                    "supported_statements as [] if the requested value is absent"
+                ),
+            )
 
 
 def _content_length(text: str) -> int:

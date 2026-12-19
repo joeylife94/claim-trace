@@ -34,9 +34,7 @@ export default async function ComparePage({
   );
   const documents =
     demoMode && demoDocIds.size > 0
-      ? allDocuments.filter(
-          (doc) => demoDocIds.has(doc.id) || doc.id === params.target || doc.id === params.ref,
-        )
+      ? allDocuments.filter((doc) => demoDocIds.has(doc.id))
       : allDocuments;
 
   if (!demoMode && !params.preset) {
@@ -173,6 +171,7 @@ export default async function ComparePage({
         </p>
 
         <CompareWorkspace
+          key={`${params.preset ?? ""}|${targetDocumentId}|${referenceDocumentId}|${targetClaimNumber}`}
           documents={documents}
           initialState={initialState}
           initialTargetClaims={initialTargetClaims}

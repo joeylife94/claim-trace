@@ -110,8 +110,14 @@ def build_preset_grounded_draft(
     In that case the caller falls back cleanly to the configured LLM provider.
     """
     normalized = _normalize_query(query)
+    target_name = TARGET_BATTERY_PATENT.filename
+    has_target_patent = any(
+        entry.candidate.document_name == target_name for entry in context.catalog.entries
+    )
 
     if normalized == _normalize_query(PRESET_HALLUCINATION_QUERY):
+        if not has_target_patent:
+            return None
         return GroundedAnswerDraft(
             insufficient_evidence=True,
             insufficient_reason=InsufficientReason.EVIDENCE_NOT_SPECIFIC_ENOUGH,
@@ -126,7 +132,6 @@ def build_preset_grounded_draft(
         for entry in context.catalog.entries
     }
 
-    target_name = TARGET_BATTERY_PATENT.filename
     ev_claim_1 = by_claim.get((target_name, 1))
     ev_claim_2 = by_claim.get((target_name, 2))
     ev_claim_3 = by_claim.get((target_name, 3))

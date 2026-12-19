@@ -328,3 +328,92 @@ def test_no_retrieved_evidence_is_normalised_when_catalog_is_non_empty():
     )
     assert answer.insufficient_evidence is True
     assert answer.insufficient_reason is InsufficientReason.EVIDENCE_NOT_SPECIFIC_ENOUGH
+
+
+def test_negative_absence_statements_are_dropped_on_insufficient_evidence():
+    """Refusals must not attach unsupported 'not specified in this patent' statements."""
+    catalog = make_catalog(3)
+    answer = validate(
+        draft(
+            [
+                (
+                    "이 특허에서 냉매의 정확한 화학 조성은 규정되어 있지 않습니다.",
+                    ["EV-001", "EV-002"],
+                ),
+                ("The exact warranty period is not specified in the document.", ["EV-001"]),
+            ],
+            insufficient_evidence=True,
+            insufficient_reason=InsufficientReason.EVIDENCE_NOT_SPECIFIC_ENOUGH.value,
+        ),
+        catalog=catalog,
+    )
+    assert answer.insufficient_evidence is True
+    assert answer.statements == ()
+    assert answer.cited == ()
+    assert answer.dropped_filler_count == 2
+
+
+def test_genuine_partial_factual_statement_is_preserved_on_insufficient_evidence():
+    """Genuine factual, contrastive partial, and negative-limitation statements survive."""
+    from claimtrace_api.grounding.evidence import build_catalog
+
+    catalog = build_catalog(
+        (
+            make_candidate(claim_number=1, text=CLAIM_ONE + " 60도 초과 시 경고음을 발생시킨다."),
+            make_candidate(claim_number=2, text="A cooling pump operating at 500 RPM."),
+            make_candidate(claim_number=3, text="본 장치는 외부 냉매 배관이 포함되지 않는다."),
+        ),
+        retrieved_candidate_count=3,
+    )
+    mixed_ko = (
+        "청구항 1은 온도 센서가 60도 초과 시 경고음을 발생시킨다고 기재하고 있으나, "
+        "구체적인 경보 지속 시간은 명시되어 있지 않습니다."
+    )
+    mixed_en = (
+        "Claim 1 requires a cooling pump operating at 500 RPM, "
+        "although the refrigerant chemical formula is not specified."
+    )
+    neg_limitation = "본 장치는 외부 냉매 배관이 포함되지 않는다."
+    answer = validate(
+        draft(
+            [
+                (STATEMENT, ["EV-001"]),
+                (mixed_ko, ["EV-001"]),
+                (mixed_en, ["EV-002"]),
+                (neg_limitation, ["EV-003"]),
+            ],
+            insufficient_evidence=True,
+            insufficient_reason=InsufficientReason.EVIDENCE_NOT_SPECIFIC_ENOUGH.value,
+        ),
+        catalog=catalog,
+    )
+    assert answer.insufficient_evidence is True
+    assert [s.text for s in answer.statements] == [STATEMENT, mixed_ko, mixed_en, neg_limitation]
+    assert answer.dropped_filler_count == 0
+
+
+def test_fabricated_numeric_value_absent_from_cited_claim_is_rejected():
+    """Statements introducing fabricated numbers (e.g. '1000 ppm') must be rejected for repair."""
+    catalog = make_catalog(2)
+    with pytest.raises(GroundedOutputError) as exc_info:
+        validate(
+            draft([("차단 개시 가스 농도의 구체적인 ppm 수치는 1000 이상이다.", ["EV-001"])]),
+            catalog=catalog,
+        )
+    assert exc_info.value.violation is GroundedViolation.UNCITED_STATEMENT
+    assert exc_info.value.is_repairable is True
+
+
+def test_absence_only_answer_with_insufficient_false_is_rejected_for_repair():
+    """Saying 'not specified' with insufficient_evidence=False must trigger repair to refusal."""
+    catalog = make_catalog(2)
+    with pytest.raises(GroundedOutputError) as exc_info:
+        validate(
+            draft(
+                [("냉매의 정확한 화학 조성과 사용량은 규정되어 있지 않다.", ["EV-001"])],
+                insufficient_evidence=False,
+            ),
+            catalog=catalog,
+        )
+    assert exc_info.value.violation is GroundedViolation.CONTRADICTORY_INSUFFICIENCY
+    assert exc_info.value.is_repairable is True

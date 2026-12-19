@@ -8,7 +8,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * split-view source highlighter without exposing internal backend addresses.
  */
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> },
 ): Promise<NextResponse> {
   const { id } = await context.params;
@@ -16,11 +16,21 @@ export async function GET(
     return NextResponse.json({ detail: "Invalid document id." }, { status: 400 });
   }
 
+  const reqUrl = new URL(request.url);
+  const pageParam = reqUrl.searchParams.get("page_number");
+  const upstreamParams = new URLSearchParams({ limit: "200" });
+  if (pageParam && /^\d+$/.test(pageParam) && Number(pageParam) >= 1) {
+    upstreamParams.set("page_number", pageParam);
+  }
+
   try {
-    const upstream = await fetch(`${API_BASE_URL}/api/v1/documents/${id}/pages?limit=200`, {
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-    });
+    const upstream = await fetch(
+      `${API_BASE_URL}/api/v1/documents/${id}/pages?${upstreamParams.toString()}`,
+      {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      },
+    );
     const body = await upstream.text();
     return new NextResponse(body, {
       status: upstream.status,

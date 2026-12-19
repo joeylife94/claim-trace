@@ -21,8 +21,8 @@ export type SourceSelection = {
 };
 
 /**
- * Sticky split-pane original document viewer with exact character-range
- * highlighting.
+ * Sticky split-pane original document viewer with exact Unicode code-point
+ * character-range highlighting.
  *
  * Accepts SSR-preloaded `initialPagesByDoc` so the first highlighted source
  * renders immediately with zero loading flash. Subsequent documents are fetched
@@ -132,11 +132,14 @@ export function SourceInspectorPanel({
     }
   }, [selection]);
 
-  const currentPage =
-    pages.find((page) => page.page_number === activePageNumber) ?? pages[0] ?? null;
+  // Never silently substitute pages[0] when the requested page number is absent
+  // from the loaded slice (e.g. long documents beyond page 200).
+  const currentPage = pages.find((page) => page.page_number === activePageNumber) ?? null;
 
   const isHighlightedPage =
     selection !== null && currentPage !== null && currentPage.page_number === selection.pageNumber;
+  const isManualDifferentPage =
+    selection !== null && currentPage !== null && currentPage.page_number !== selection.pageNumber;
 
   function handleRetry() {
     if (!docId) return;
@@ -175,8 +178,18 @@ export function SourceInspectorPanel({
 
           <div className="inspector-meta-row">
             <span className="meta">
-              {selection.pageNumber}페이지 · 문자 구간{" "}
-              <code>{`${selection.startChar}–${selection.endChar}`}</code>
+              {isManualDifferentPage ? (
+                <>
+                  열람 중: <strong>{currentPage.page_number}페이지</strong> · 선택 인용:{" "}
+                  {selection.pageNumber}페이지{" "}
+                  <code>{`${selection.startChar}–${selection.endChar}`}</code>
+                </>
+              ) : (
+                <>
+                  {selection.pageNumber}페이지 · 문자 구간{" "}
+                  <code>{`${selection.startChar}–${selection.endChar}`}</code>
+                </>
+              )}
             </span>
             <Link
               href={spanHref({
@@ -190,6 +203,20 @@ export function SourceInspectorPanel({
               문서 상세에서 열기 →
             </Link>
           </div>
+
+          {isManualDifferentPage && (
+            <div className="inspector-viewing-banner" role="status">
+              <span className="meta" style={{ margin: 0 }}>
+                선택된 인용 구간은 {selection.pageNumber}페이지에 있습니다.
+              </span>
+              <button
+                type="button"
+                onClick={() => setPageOverride(null)}
+              >
+                인용 페이지({selection.pageNumber}p)로 돌아가기
+              </button>
+            </div>
+          )}
 
           {pages.length > 1 && (
             <nav className="page-tabs" aria-label="원문 페이지 선택">
@@ -251,7 +278,15 @@ export function SourceInspectorPanel({
               />
             </pre>
           ) : (
-            <p className="meta">표시할 페이지 텍스트가 없습니다.</p>
+            <div className="inspector-fallback-box">
+              <p className="notice" data-tone="warn" style={{ marginTop: 0 }}>
+                요청한 {activePageNumber}페이지 텍스트를 현재 뷰어에서 찾을 수 없습니다. 문서 상세
+                페이지에서 확인해 주세요.
+              </p>
+              {selection.fallbackQuote && (
+                <blockquote className="evidence-quote">{selection.fallbackQuote}</blockquote>
+              )}
+            </div>
           )}
         </>
       )}
@@ -259,6 +294,11 @@ export function SourceInspectorPanel({
   );
 }
 
+/**
+ * Slices using Unicode code points (`Array.from`) so offsets match Python
+ * `str[start_char:end_char]` coordinates even when supplementary-plane
+ * characters precede the cited span.
+ */
 function InspectorHighlightedText({
   text,
   startChar,
@@ -270,23 +310,22 @@ function InspectorHighlightedText({
   endChar: number | null;
   markRef: React.RefObject<HTMLElement | null>;
 }) {
-  if (
-    startChar === null ||
-    endChar === null ||
-    startChar < 0 ||
-    startChar >= endChar ||
-    endChar > text.length
-  ) {
+  if (startChar === null || endChar === null || startChar < 0 || startChar >= endChar) {
+    return <>{text}</>;
+  }
+
+  const codePoints = Array.from(text);
+  if (endChar > codePoints.length) {
     return <>{text}</>;
   }
 
   return (
     <>
-      {text.slice(0, startChar)}
+      {codePoints.slice(0, startChar).join("")}
       <mark ref={markRef} className="span-highlight span-highlight-strong">
-        {text.slice(startChar, endChar)}
+        {codePoints.slice(startChar, endChar).join("")}
       </mark>
-      {text.slice(endChar)}
+      {codePoints.slice(endChar).join("")}
     </>
   );
 }

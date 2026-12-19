@@ -9,10 +9,12 @@ from fastapi import APIRouter, Depends, Response
 
 from claimtrace_api.api.deps import (
     DescriptionEvidenceServiceDep,
+    SessionDep,
     SettingsDep,
     enforce_demo_rate_limit,
     require_writable_mode,
 )
+from claimtrace_api.demo.scope import scope_demo_document_ids
 from claimtrace_api.schemas.descriptions import (
     DescriptionDerivationResponse,
     DescriptionIndexResponse,
@@ -119,12 +121,16 @@ async def index_description(
 async def search_descriptions(
     request: DescriptionSearchRequest,
     service: DescriptionEvidenceServiceDep,
+    session: SessionDep,
     settings: SettingsDep,
 ) -> DescriptionSearchResponse:
+    scoped_ids = await scope_demo_document_ids(
+        request.document_ids, session=session, settings=settings
+    )
     outcome = await service.search(
         query=request.query,
         mode=request.mode,
-        document_ids=request.document_ids or None,
+        document_ids=scoped_ids,
         top_k=min(request.top_k, settings.search_top_k_max),
         dense_candidate_count=min(
             request.dense_candidate_count, settings.search_candidate_count_max

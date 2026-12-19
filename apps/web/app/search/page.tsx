@@ -26,7 +26,7 @@ export default async function SearchPage({
   );
   const documents =
     demoMode && demoDocIds.size > 0
-      ? allDocuments.filter((item) => demoDocIds.has(item.id) || item.id === document)
+      ? allDocuments.filter((item) => demoDocIds.has(item.id))
       : allDocuments;
 
   return (
@@ -44,7 +44,12 @@ export default async function SearchPage({
             : "Hybrid retrieval over indexed claims. Every result carries the page and character range it came from, so it can be checked against the document."}
         </p>
 
-        <SearchPanel documents={documents} initialDocumentId={document ?? ""} demoMode={demoMode} />
+        <SearchPanel
+          key={document ?? ""}
+          documents={documents}
+          initialDocumentId={document ?? ""}
+          demoMode={demoMode}
+        />
 
         {demoMode && <PocCtaCard compact />}
       </main>

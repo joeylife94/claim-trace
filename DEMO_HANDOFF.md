@@ -83,9 +83,11 @@
 ### 리버스 프록시 및 컨테이너 배포 시 주의사항
 1. **실제 클라이언트 IP 전달 필수:** Rate Limiter가 프록시 IP 하나로 묶이지 않도록 Nginx/Caddy에서 `X-Forwarded-For` 또는 `X-Real-IP` 헤더를 `api` 컨테이너까지 전달하세요.
 2. **Next.js 프로덕션 이미지 전환:** `apps/web/Dockerfile`은 `dev`와 `production`(`next build` + `output: "standalone"` → `node server.js`) 멀티스테이지를 지원합니다. 공개/라이브 데모 배포 시에는 `WEB_BUILD_TARGET=production`으로 빌드하며, `NEXT_PUBLIC_DEMO_MODE=true`와 `NEXT_PUBLIC_CONTACT_URL`을 빌드 `ARG`로 함께 주입하세요. 개발용 `next dev`를 Tailscale/리버스 프록시 뒤에서 띄울 때는 `NEXT_ALLOWED_DEV_ORIGINS`에 외부 호스트명을 등록해야 `/_next/static/chunks/*.js` 403 차단을 방지할 수 있습니다.
-3. **최초 기동 순서:**
+3. **최초 기동 순서 (Production Standalone):**
    ```bash
-   DEMO_MODE=true NEXT_PUBLIC_DEMO_MODE=true docker compose up --build -d
+   WEB_BUILD_TARGET=production DEMO_MODE=true NEXT_PUBLIC_DEMO_MODE=true \
+     NEXT_PUBLIC_CONTACT_URL=https://problemsolver-jeon.com \
+     docker compose up --build -d
    make migrate
    DEMO_MODE=true make seed-demo
    ```
@@ -131,21 +133,18 @@
 1. **KIPRIS에서 텍스트 기반 공개특허 PDF 2~3건 준비**
    - 주의: 스캔 이미지 PDF(텍스트 레이어 없음)는 의도적으로 `no_extractable_text`로 거부됩니다. 반드시 텍스트 선택·복사가 가능한 디지털 PDF를 사용하세요.
    - `【청구범위】` / `【청구항 1】` 등 한국어 표준 청구항 표기가 포함된 명세서가 가장 깔끔하게 파싱됩니다.
-2. **기존 합성 샘플 데이터 초기화 (선택)**
-   ```bash
-   docker compose exec postgres psql -U claimtrace -d claimtrace \
-     -c "TRUNCATE TABLE document_pages, documents CASCADE;"
-   ```
-3. **PDF 디렉터리 마운트 후 `--pdf-dir`로 시딩 실행**
+2. **전용 데모 DB 사용 권장 (기존 데이터 보존):**
+   - 혼재 DB에서 `TRUNCATE`나 삭제 명령을 실행하지 마세요. `DEMO_MODE=true`는 백엔드 허용 목록(`claimtrace_api/demo/scope.py`)으로 비데모 문서를 삭제 없이 격리합니다.
+   - 실제 KIPRIS 공개특허 PDF로 교체할 때는 전용 데모 DB를 사용하거나, 아래 `--pdf-dir`로 적재된 문서 UUID를 `DEMO_ALLOWED_DOCUMENT_IDS` 환경변수에 쉼표로 지정하세요.
+3. **PDF 디렉터리 마운트 후 `--pdf-dir`로 비파괴 시딩 실행**
    ```bash
    # 예: 호스트의 ./kipris_pdfs 디렉터리에 PDF 2~3건 배치 후
    docker compose run --rm -v "$(pwd)/kipris_pdfs:/tmp/kipris_pdfs:ro" \
      api python /app/scripts/seed_demo.py --pdf-dir /tmp/kipris_pdfs
    ```
    (호스트 virtualenv 실행 시: `cd apps/api && uv run python ../../scripts/seed_demo.py --pdf-dir /path/to/kipris_pdfs`)
-4. **프리셋 동작 확인:**
-   - `GET /api/v1/demo/presets`는 기본 합성 파일명이 없을 경우 DB에 등록된 완료 문서 상위 2~3건으로 자동 폴백 매핑됩니다.
-   - 실제 KIPRIS 특허 내용에 맞춘 전용 프리셋 질문/답변을 고정하고 싶다면 `apps/api/src/claimtrace_api/demo/presets.py`의 `PRESET_QA_QUERY`, `PRESET_HALLUCINATION_QUERY`, `build_preset_grounded_draft()`를 해당 특허의 파일명 및 청구항 번호에 맞게 갱신하면 됩니다.
+4. **허용 목록 및 프리셋 동작 확인:**
+   - `DEMO_ALLOWED_DOCUMENT_IDS=<uuid1>,<uuid2>,<uuid3>`을 설정하면 `DEMO_MODE=true`가 해당 완료 문서만 fail-closed로 노출합니다. 미설정 시에는 내장 합성 샘플 3건의 SHA-256과 일치하는 문서만 허용합니다.
 
 ---
 
@@ -153,8 +152,8 @@
 
 1. **공개 데모의 자유 질문 LLM 전략 선택:**
    - `LLM_PROVIDER=fake` 유지(비용 0원, 3대 프리셋·비교·검색 완벽 시연, 단 자유 질문은 더미 텍스트 출력) vs GPU/호환 엔드포인트 연결(자유 질문까지 고품질 한국어 응답) 중 운영 예산에 맞춰 결정이 필요합니다.
-2. **프로덕션 Web Dockerfile 전환:**
-   - 현재 `apps/web/Dockerfile`은 개발용 `npm run dev` 기반입니다. 실제 `problemsolver-jeon.com` 공개 배포 전 `next build` + `node server.js` (`output: "standalone"`) 기반 프로덕션 스테이지를 추가할지 결정해 주세요.
+2. **프로덕션 Web Standalone 배포:**
+   - `apps/web/Dockerfile`의 `production` 타겟(`WEB_BUILD_TARGET=production`)으로 `next build` + `node server.js` standalone 빌드를 사용하세요. `NEXT_PUBLIC_DEMO_MODE`, `NEXT_PUBLIC_CONTACT_URL`, `NEXT_PUBLIC_API_BASE_URL`이 `docker-compose.yml`의 `build.args`를 통해 번들에 주입됩니다.
 3. **도메인 경로 및 리버스 프록시 구성:**
    - 서브도메인(`claimtrace.problemsolver-jeon.com`) 권장. 만약 서브패스(`/claimtrace`)로 배포하려면 `apps/web/next.config.ts`에 `basePath: "/claimtrace"` 설정 및 내부 링크 검증이 추가로 필요합니다.
 4. **실제 KIPRIS 공개특허 PDF 선정:**
@@ -176,8 +175,8 @@
    - `EV-xxx`의 요청 단위 ID 성격과 비교 점수의 후보 순위 성격(기술적 균등·법률 판단 아님)을 명시하고, 인용 범위 주의사항을 한국어로 일관 안내.
 3. **답변 보류 사유 정합성 보정 (Priority 3):**
    - `grounding/validation.py`에서 검색된 청구항 후보가 1건 이상(`len(catalog) > 0`)인데 모델이 `no_retrieved_evidence`를 선택한 경우 `evidence_not_specific_enough`로 자동 정규화하여, 화면의 검색 후보 수와 보류 사유가 모순되지 않도록 수정.
-4. **PoC 문의 동선 및 데모 데이터 정리 (Priority 4):**
-   - 인앱 `/poc` 브리핑 페이지 신설(샘플 문서 범위, 온프레미스 설치 요건, 비밀유지/외부 API 미전송 원칙, 1~2주 일정·합격 기준, 원클릭 복사 PoC 문의 초안, 컨텍스트 파라미터가 부여된 외부 문의 링크).
-   - 데모 모드 문서 드롭다운·목록을 사전 탑재 데모 특허 기준으로 필터링하고 중복 파일명 구분 라벨 적용. 잔여 비데모 문서 정리가 필요할 때는 명시적 옵션 `python /app/scripts/seed_demo.py --prune-non-demo`를 사용.
+4. **PoC 문의 동선 및 백엔드 데모 격리 (Priority 4 / WP1):**
+   - 인앱 `/poc` 브리핑 페이지 신설(샘플 문서 수·기간은 확정 계약 조건이 아닌 협의 가능 예시로 명시, 온프레미스 설치 요건, NDA/외부 API 비의존 원칙, 원클릭 복사 + 상담 양식 열기 동선).
+   - 백엔드 `claimtrace_api/demo/scope.py`에서 `DEMO_MODE=true` 시 SHA-256 검증 내장 샘플(또는 명시적 `DEMO_ALLOWED_DOCUMENT_IDS`)만 fail-closed 허용. `scripts/seed_demo.py`는 비파괴 전용(`claimtrace_api.demo.seeder` 위임)으로 정리.
 5. **보안 격리 참고 (Tailscale ACL):**
    - `hp-ai → firebat:8462` 차단은 제품 결함이 아니라 Tailscale ACL의 의도된 서버 격리 정책(`06. HP-AI → Firebat Service Isolation`)입니다. 외부 데모 테스트 시에는 허용된 관리자 단말 또는 별도 승인된 경로를 사용하세요.

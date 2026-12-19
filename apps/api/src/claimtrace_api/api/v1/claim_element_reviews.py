@@ -49,7 +49,11 @@ async def create_element_review(
 @router.get(
     "",
     response_model=ElementReviewSnapshotResponse,
-    responses={HTTPStatus.NOT_FOUND: {"model": ApiErrorResponse}},
+    responses={
+        HTTPStatus.FORBIDDEN: {"model": ApiErrorResponse},
+        HTTPStatus.NOT_FOUND: {"model": ApiErrorResponse},
+    },
+    dependencies=[Depends(require_writable_mode)],
     summary="Read human review history for one exact decomposition run",
 )
 async def get_element_reviews(

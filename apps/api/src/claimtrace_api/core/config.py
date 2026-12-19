@@ -239,11 +239,17 @@ class Settings(BaseSettings):
     demo_mode: bool = False
     demo_rate_limit_max_requests: int = Field(default=30, ge=1)
     demo_rate_limit_window_seconds: int = Field(default=60, ge=1)
+    # Optional comma-separated UUID allowlist for DEMO_MODE=true when custom
+    # KIPRIS PDFs replace the built-in synthetic demo patents. When empty,
+    # DEMO_MODE=true restricts access strictly to the built-in demo patents
+    # verified by SHA-256 (fail-closed).
+    demo_allowed_document_ids: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
     @field_validator(
         "cors_allow_origins",
         "upload_allowed_content_types",
         "upload_allowed_extensions",
+        "demo_allowed_document_ids",
         mode="before",
     )
     @classmethod

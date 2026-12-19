@@ -11,10 +11,12 @@ from claimtrace_api.api.deps import (
     ClaimIndexingServiceDep,
     ClaimParsingServiceDep,
     SessionDep,
+    SettingsDep,
     require_writable_mode,
 )
 from claimtrace_api.core.errors import AppError, ErrorCode
 from claimtrace_api.db.models import Claim, ClaimParseResult, Document
+from claimtrace_api.demo.scope import enforce_demo_document_access
 from claimtrace_api.schemas.claims import (
     ClaimDetailResponse,
     ClaimParseResultResponse,
@@ -61,9 +63,10 @@ async def parse_claims(
     document_id: uuid.UUID,
     response: Response,
     session: SessionDep,
+    settings: SettingsDep,
     service: ClaimParsingServiceDep,
 ) -> ClaimSetResponse:
-    document = await _require_document(document_id, session)
+    document = await _require_document(document_id, session, settings)
 
     outcome = await service.parse(document)
     if not outcome.created:
@@ -85,9 +88,12 @@ async def parse_claims(
     responses=_ERROR_RESPONSES,
 )
 async def get_claims(
-    document_id: uuid.UUID, session: SessionDep, service: ClaimParsingServiceDep
+    document_id: uuid.UUID,
+    session: SessionDep,
+    settings: SettingsDep,
+    service: ClaimParsingServiceDep,
 ) -> ClaimSetResponse:
-    await _require_document(document_id, session)
+    await _require_document(document_id, session, settings)
     snapshot = await service.snapshot(document_id)
     if snapshot is None:
         raise AppError(
@@ -125,9 +131,10 @@ async def index_claims(
     document_id: uuid.UUID,
     response: Response,
     session: SessionDep,
+    settings: SettingsDep,
     service: ClaimIndexingServiceDep,
 ) -> ClaimIndexRunResponse:
-    document = await _require_document(document_id, session)
+    document = await _require_document(document_id, session, settings)
 
     outcome = await service.index(document)
     if not outcome.created:
@@ -150,9 +157,10 @@ async def index_claims(
 async def get_claim_index(
     document_id: uuid.UUID,
     session: SessionDep,
+    settings: SettingsDep,
     service: ClaimIndexingServiceDep,
 ) -> ClaimIndexRunResponse:
-    await _require_document(document_id, session)
+    await _require_document(document_id, session, settings)
 
     run = await service.current_run(document_id)
     if run is None:
@@ -173,9 +181,10 @@ async def get_claim(
     document_id: uuid.UUID,
     claim_number: int,
     session: SessionDep,
+    settings: SettingsDep,
     service: ClaimParsingServiceDep,
 ) -> ClaimDetailResponse:
-    await _require_document(document_id, session)
+    await _require_document(document_id, session, settings)
     snapshot = await service.snapshot(document_id)
     if snapshot is None:
         raise AppError(
@@ -257,7 +266,10 @@ def _claim_response(claim: Claim, depends_on: list[int], document_id: uuid.UUID)
     )
 
 
-async def _require_document(document_id: uuid.UUID, session: SessionDep) -> Document:
+async def _require_document(
+    document_id: uuid.UUID, session: SessionDep, settings: SettingsDep
+) -> Document:
+    await enforce_demo_document_access(document_id, session=session, settings=settings)
     document = await session.get(Document, document_id)
     if document is None:
         raise AppError(ErrorCode.DOCUMENT_NOT_FOUND, "Document not found.")

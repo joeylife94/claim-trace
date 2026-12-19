@@ -22,9 +22,9 @@ export function PocCtaCard({
           </h2>
           <p className="cta-description">{description}</p>
           <ul className="cta-chips" aria-label="적용 가능 문서 및 강점">
-            <li>외부 상용 API 호출 0건</li>
-            <li>사내 서버 · 폐쇄망 배포</li>
-            <li>1~2주 검증 기준 · NDA 협의</li>
+            <li>로컬 모델 기반 · 외부 상용 API 비의존</li>
+            <li>사내 서버 · 폐쇄망 배포 지원</li>
+            <li>문서 수·기간 협의 가능 · NDA 지원</li>
             <li>특허 · 법무 · 계약서 · 사내 규정 · 기술 매뉴얼</li>
           </ul>
         </div>

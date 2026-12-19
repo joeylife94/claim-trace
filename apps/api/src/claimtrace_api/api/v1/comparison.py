@@ -13,9 +13,11 @@ from fastapi import APIRouter, Depends
 
 from claimtrace_api.api.deps import (
     ClaimComparisonServiceDep,
+    SessionDep,
     SettingsDep,
     enforce_demo_rate_limit,
 )
+from claimtrace_api.demo.scope import enforce_demo_document_access
 from claimtrace_api.schemas.comparison import (
     ClaimComparisonRequest,
     ClaimComparisonResponse,
@@ -54,8 +56,15 @@ router = APIRouter(prefix="/compare", tags=["comparison"])
 async def compare_claims(
     request: ClaimComparisonRequest,
     service: ClaimComparisonServiceDep,
+    session: SessionDep,
     settings: SettingsDep,
 ) -> ClaimComparisonResponse:
+    await enforce_demo_document_access(
+        request.target_document_id, session=session, settings=settings
+    )
+    await enforce_demo_document_access(
+        request.reference_document_id, session=session, settings=settings
+    )
     outcome = await service.compare(
         target_document_id=request.target_document_id,
         target_claim_number=request.target_claim_number,

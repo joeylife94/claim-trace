@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { GroundedAnswerPanel } from "@/components/GroundedAnswerPanel";
 import { PocCtaCard } from "@/components/PocCtaCard";
 import { INITIAL_GROUNDED_STATE, type GroundedAnswerState } from "@/lib/action-state";
@@ -26,19 +27,25 @@ export default async function GroundedPage({
   const demoDocIds = new Set(
     (presets?.documents ?? []).map((item) => item.document_id).filter(Boolean) as string[],
   );
-  // In DEMO_MODE=true, keep the selector clean by showing curated demo patents
-  // when available (still allowing any explicitly requested document ID).
+  // In DEMO_MODE=true, keep the selector strictly limited to curated demo
+  // patents (backend enforces the same allowlist server-side).
   const documents =
     demoMode && demoDocIds.size > 0
-      ? allDocuments.filter((item) => demoDocIds.has(item.id) || item.id === document)
+      ? allDocuments.filter((item) => demoDocIds.has(item.id))
       : allDocuments;
 
   const groundedPresets = (presets?.scenarios ?? []).filter((s) => s.kind === "grounded");
   const matchedPreset = preset ? groundedPresets.find((s) => s.id === preset) ?? null : null;
 
+  const allowedDocIdSet = new Set(documents.map((item) => item.id));
+  const initialDocId =
+    document && allowedDocIdSet.has(document)
+      ? document
+      : (matchedPreset?.target_document_id ?? "");
+
   let initialState: GroundedAnswerState = {
     ...INITIAL_GROUNDED_STATE,
-    documentId: document ?? matchedPreset?.target_document_id ?? "",
+    documentId: initialDocId,
     question: matchedPreset?.query ?? "",
   };
 
@@ -102,17 +109,23 @@ export default async function GroundedPage({
         </h1>
         <p className="tagline">
           {demoMode
-            ? "모든 답변 문장은 저장된 원문 근거 태그([EV-xxx])에 강제 연결되며, 근거가 부족하면 추측 대신 답변을 보류합니다. 태그를 클릭하면 원문 검증 뷰어에서 정확한 페이지와 문장이 바로 하이라이트됩니다."
+            ? "답변 문장은 저장된 원문 근거 태그([EV-xxx])에 연결되며, 근거가 부족하면 추측 대신 답변을 보류합니다. 태그를 클릭하면 원문 검증 뷰어에서 해당 페이지와 문장 구간이 하이라이트됩니다."
             : "A question is answered only from claims retrieved out of your indexed documents. Every statement carries the evidence it was checked against, and every citation opens the exact page and character range it came from."}
         </p>
 
-        <GroundedAnswerPanel
-          documents={documents}
-          initialState={initialState}
-          initialPagesByDoc={initialPagesByDoc}
-          demoMode={demoMode}
-          groundedPresets={groundedPresets}
-        />
+        <Suspense fallback={<div className="panel">불러오는 중입니다…</div>}>
+          <GroundedAnswerPanel
+            key={`${preset ?? ""}|${document ?? ""}|${initialState.documentId}|${initialState.question}`}
+            routeKey={`${preset ?? ""}|${document ?? ""}|${initialState.documentId}|${initialState.question}`}
+            rawPresetParam={preset ?? ""}
+            activePresetId={matchedPreset?.id ?? null}
+            documents={documents}
+            initialState={initialState}
+            initialPagesByDoc={initialPagesByDoc}
+            demoMode={demoMode}
+            groundedPresets={groundedPresets}
+          />
+        </Suspense>
 
         {demoMode && <PocCtaCard compact />}
       </main>

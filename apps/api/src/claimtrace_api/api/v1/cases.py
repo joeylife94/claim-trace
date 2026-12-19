@@ -50,13 +50,21 @@ async def create_case(payload: CaseCreateRequest, session: SessionDep) -> CaseRe
     return CaseResponse.model_validate(case)
 
 
-@router.get("", response_model=CaseListResponse)
+@router.get(
+    "",
+    response_model=CaseListResponse,
+    dependencies=[Depends(require_writable_mode)],
+)
 async def list_cases(session: SessionDep) -> CaseListResponse:
     items = await AnalystCaseService(session=session).list()
     return CaseListResponse(items=[CaseResponse.model_validate(item) for item in items])
 
 
-@router.get("/{case_id}", response_model=CaseResponse)
+@router.get(
+    "/{case_id}",
+    response_model=CaseResponse,
+    dependencies=[Depends(require_writable_mode)],
+)
 async def get_case(case_id: uuid.UUID, session: SessionDep) -> CaseResponse:
     try:
         case = await AnalystCaseService(session=session).get(case_id)
@@ -166,6 +174,7 @@ async def create_case_grounded_result(
 @router.get(
     "/{case_id}/grounded-results",
     response_model=CaseGroundedResultListResponse,
+    dependencies=[Depends(require_writable_mode)],
 )
 async def list_case_grounded_results(
     case_id: uuid.UUID,
@@ -186,6 +195,7 @@ async def list_case_grounded_results(
 @router.get(
     "/{case_id}/grounded-results/{result_id}",
     response_model=CaseGroundedResultResponse,
+    dependencies=[Depends(require_writable_mode)],
 )
 async def get_case_grounded_result(
     case_id: uuid.UUID,
