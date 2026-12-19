@@ -15,7 +15,8 @@ export default function PocPage() {
         <p className="tagline">
           공개 라이브 데모는 읽기 전용 샘플 특허 3건으로만 운영됩니다. 귀사의 실제 문서로 근거 위치
           정확도, 근거 부족 시 보류 동작, 수작업 대비 검토 시간 단축 효과를 검증하는 비공개 온프레미스
-          PoC 절차와 준비 사항을 안내합니다.
+          PoC 절차와 준비 사항을 안내합니다. 아래 문서 수와 기간은 확정된 계약 조건이 아닌{" "}
+          <strong>협의 가능한 초기 예시</strong>입니다.
         </p>
 
         <div className="poc-grid">
@@ -25,8 +26,9 @@ export default function PocPage() {
             </div>
             <ul className="poc-list">
               <li>
-                <strong>권장 문서 수:</strong> 대표 특허 명세서·계약서·사내 규정 등{" "}
-                <strong>5~20건</strong>
+                <strong>문서 수 예시 (협의 가능):</strong> 대표 특허 명세서·계약서·사내 규정 등{" "}
+                <strong>예시 5~20건</strong> (확정 기준이 아니며 검증 목적에 따라 소량·대량 모두 협의
+                가능)
               </li>
               <li>
                 <strong>지원 형식:</strong> 텍스트 선택·복사가 가능한 디지털 PDF (스캔 이미지 PDF는
@@ -81,12 +83,13 @@ export default function PocPage() {
 
           <section className="panel" aria-labelledby="poc-criteria-heading">
             <div className="panel-header">
-              <h2 id="poc-criteria-heading">4. 표준 일정 및 합격 검증 기준</h2>
+              <h2 id="poc-criteria-heading">4. 진행 일정 예시 및 검증 기준</h2>
             </div>
             <ul className="poc-list">
               <li>
-                <strong>권장 기간:</strong> 환경 구성 및 문서 적재 2~3일 + 실무자 블라인드 대조 검증
-                1주 (총 1~2주, 범위·비용은 문서 규모에 따라 별도 견적)
+                <strong>기간 예시 (협의 가능):</strong> 환경 구성 및 문서 적재 2~3일 + 실무자 블라인드
+                대조 검증 1주 등 <strong>예시 1~2주</strong> (확정 계약 조건이 아니며, 문서 규모·보안
+                심사·범위에 따라 기간과 견적을 별도 협의합니다)
               </li>
               <li>
                 <strong>검증 지표 3가지:</strong> ① 인용 위치(페이지·문장 구간) 일치율, ② 문서에 없는

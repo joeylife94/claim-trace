@@ -159,6 +159,10 @@ services:
     build:
       context: ./apps/web
       target: ${WEB_BUILD_TARGET:-dev}
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+        NEXT_PUBLIC_DEMO_MODE: ${NEXT_PUBLIC_DEMO_MODE:-false}
+        NEXT_PUBLIC_CONTACT_URL: ${NEXT_PUBLIC_CONTACT_URL:-https://problemsolver-jeon.com}
     restart: unless-stopped
     environment:
       # Server-side fetches stay on the compose network.
