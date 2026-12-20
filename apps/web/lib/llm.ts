@@ -118,10 +118,12 @@ export type StructuredOutcome =
  * Fetch provider status. Never throws: an unreachable API is a state the page
  * renders, exactly as an unreachable model server is.
  */
-export async function getLLMStatus(): Promise<LLMStatus | null> {
+export async function getLLMStatus(
+  forwardedHeaders: Record<string, string> = {},
+): Promise<LLMStatus | null> {
   try {
     const response = await fetch(`${API_BASE_URL}/api/v1/llm/status`, {
-      headers: { Accept: "application/json" },
+      headers: { Accept: "application/json", ...forwardedHeaders },
       cache: "no-store",
     });
     if (!response.ok) {
@@ -143,12 +145,17 @@ type DiagnosticRequest = {
 async function post<T>(
   path: string,
   body: DiagnosticRequest,
+  forwardedHeaders: Record<string, string> = {},
 ): Promise<{ ok: true; response: T } | { ok: false; detail: string; errorCode: string }> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        ...forwardedHeaders,
+      },
       body: JSON.stringify(body),
       cache: "no-store",
     });
@@ -179,11 +186,15 @@ async function post<T>(
   };
 }
 
-export const generateText = (body: DiagnosticRequest) =>
-  post<GenerateResponse>("/api/v1/llm/diagnostics/generate", body);
+export const generateText = (
+  body: DiagnosticRequest,
+  forwardedHeaders: Record<string, string> = {},
+) => post<GenerateResponse>("/api/v1/llm/diagnostics/generate", body, forwardedHeaders);
 
-export const generateStructured = (body: DiagnosticRequest) =>
-  post<StructuredResponse>("/api/v1/llm/diagnostics/structured", body);
+export const generateStructured = (
+  body: DiagnosticRequest,
+  forwardedHeaders: Record<string, string> = {},
+) => post<StructuredResponse>("/api/v1/llm/diagnostics/structured", body, forwardedHeaders);
 
 /** "not reported" and "zero" are different facts; only one is a measurement. */
 export function formatTokens(count: number | null): string {

@@ -68,15 +68,16 @@ for each document, each citing only that document's EV-xxx id(s).
 units, comparison operators ('이상' vs '초과', '이하' vs '미만'), conditions, and valve/relay \
 actions from the cited block. Never invent numbers, never repeat the user's question as an \
 answer, and never repeat identical statements.
-6. 한국어 청구항의 '[동작]하는 [구성요소]' 구문은 반드시 '[구성요소]는 [동작]한다' 형태로 각 \
-구성요소의 명칭과 역할을 정확히 분리해 서술하세요. (예: '신호를 분해하는 A부와, 시점을 판정하는 \
-B부' -> 'A부는 신호를 분해하고, B부는 시점을 판정한다.') 구성요소 명칭을 생략하거나 다른 \
-구성요소·데이터에 역할을 넘기지 마세요.
-7. NEVER return both insufficient_evidence=true and supported_statements. If any supplied block \
-directly states the requested fact, set insufficient_evidence to false and insufficient_reason \
-to null. Set insufficient_evidence to true ONLY when returning supported_statements as [] and \
-no supplied block states what was asked (use evidence_not_specific_enough when the topic appears \
-but the specific detail is absent; use question_outside_available_documents only when unrelated).
+6. 한국어 청구항의 '[동작]하는 [구성요소]' 구문은 원문 청구항에 실제로 등장하는 구성요소 \
+명칭을 그대로 사용해 각 구성요소의 역할을 정확히 분리해 서술하세요. 원문에 없는 임의의 \
+구성요소 이름이나 약칭을 만들어내지 말고, 감지·제어·실행 주체를 서로 바꾸지 마세요.
+7. NEVER return both insufficient_evidence=true and supported_statements (including for \
+conflicting_evidence). If any supplied block directly states the requested fact, set \
+insufficient_evidence to false and insufficient_reason to null. Set insufficient_evidence to \
+true ONLY when returning supported_statements as [] and no supplied block states what was \
+asked (use evidence_not_specific_enough when the topic appears but the specific detail is \
+absent; use conflicting_evidence when supplied blocks directly contradict each other; use \
+question_outside_available_documents only when unrelated).
 8. Never state a legal conclusion. Do not decide infringement, validity, novelty, inventive step, \
 or patentability, and never give legal advice. Write in the language of the question and answer \
 only with the requested JSON value."""

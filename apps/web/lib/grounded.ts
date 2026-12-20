@@ -29,6 +29,7 @@ export type AnswerStatus =
   | "verified"
   | "partially_verified"
   | "insufficient_evidence"
+  | "conflicting_evidence"
   | "evidence_only_fallback";
 
 export type FallbackReason =
@@ -36,10 +37,12 @@ export type FallbackReason =
   | "numeric_or_operator_mismatch"
   | "role_attribution_conflict"
   | "question_echo_detected"
-  | "refusal_state_contradiction";
+  | "refusal_state_contradiction"
+  | "unsupported_entity_or_subject";
 
 export type PartialReason =
   | "missing_requested_numeric_detail"
+  | "missing_boundary_operator"
   | "incomplete_multi_document_coverage"
   | "partial_evidence_with_limitation";
 
@@ -149,12 +152,17 @@ export type GroundedOutcome =
  */
 export async function askGrounded(
   request: GroundedAnswerRequest,
+  forwardedHeaders: Record<string, string> = {},
 ): Promise<GroundedOutcome> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}/api/v1/grounded/answers`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        ...forwardedHeaders,
+      },
       body: JSON.stringify(request),
       cache: "no-store",
     });
@@ -273,7 +281,9 @@ export function resolveAnswerStatus(answer: GroundedAnswer): AnswerStatus {
     return answer.answer_status;
   }
   if (answer.insufficient_evidence && answer.statements.length === 0) {
-    return "insufficient_evidence";
+    return answer.insufficient_reason === "conflicting_evidence"
+      ? "conflicting_evidence"
+      : "insufficient_evidence";
   }
   if (answer.insufficient_evidence && answer.statements.length > 0) {
     return "partially_verified";
@@ -284,16 +294,74 @@ export function resolveAnswerStatus(answer: GroundedAnswer): AnswerStatus {
 /** Shared status-line builder used by both SSR grounded/page.tsx and GroundedAnswerPanel. */
 export function buildAnswerStatusMessage(answer: GroundedAnswer): string {
   const answerStatus = resolveAnswerStatus(answer);
+  if (answerStatus === "conflicting_evidence") {
+    return "검색된 청구항 간 내용이 상충하여 임의 판단 대신 답변을 보류했습니다.";
+  }
   if (answerStatus === "insufficient_evidence") {
     return "문서 근거 부족으로 답변을 보류했습니다.";
   }
   if (answerStatus === "evidence_only_fallback") {
-    return `생성 답변 검증을 통과하지 못해 자동 요약을 보류하고 검색된 원문 근거 ${answer.fallback_evidence?.length ?? 0}건을 직접 표시했습니다.`;
+    return `자동 요약이 검증 기준을 통과하지 못해 요약을 중단하고 검색된 원문 근거 ${answer.fallback_evidence?.length ?? 0}건을 직접 표시했습니다.`;
   }
   if (answerStatus === "partially_verified") {
-    return `부분 검증 답변: 문장 ${answer.statements.length}건, 원문 근거 ${answer.evidence.length}건을 연결했습니다. 누락 가능 항목은 원문에서 직접 확인하세요.`;
+    return `부분 요약 (원문 대조 필수): 문장 ${answer.statements.length}건에 원문 근거 ${answer.evidence.length}건을 연결했습니다. 누락·생략 가능 항목은 원문에서 직접 확인하세요.`;
   }
-  return `인용 위치 연결 완료: 문장 ${answer.statements.length}건, 원문 근거 청구항 ${answer.evidence.length}건을 연결했습니다.`;
+  return `인용 위치 확인됨 (AI 요약 원문 대조 필요): 문장 ${answer.statements.length}건에 원문 근거 청구항 ${answer.evidence.length}건을 연결했습니다.`;
+}
+
+export function classifyGroundedErrorKo(
+  status: number | null,
+  errorCode: string | null | undefined,
+  detail: string | null | undefined,
+): {
+  kind: "network" | "model" | "rate_limit" | "qa_disabled" | "validation";
+  label: string;
+  message: string;
+} {
+  const code = (errorCode ?? "").toLowerCase();
+  if (code === "grounded_generation_unavailable") {
+    return {
+      kind: "qa_disabled",
+      label: "생성 Q&A 일시 비활성화",
+      message:
+        "현재 운영 정책상 생성형 Q&A 기능이 일시 비활성화되어 있습니다. 검색(/search), 청구항 비교(/compare), 원문 뷰어(/documents)는 정상 이용할 수 있습니다.",
+    };
+  }
+  if (status === 429 || code === "rate_limit_exceeded" || code === "demo_rate_limited") {
+    return {
+      kind: "rate_limit",
+      label: "요청 한도 초과",
+      message: detail?.trim() || "단시간 요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요.",
+    };
+  }
+  if (
+    status === 504 ||
+    code === "upstream_timeout" ||
+    code.startsWith("llm_") ||
+    code.startsWith("grounded_")
+  ) {
+    return {
+      kind: "model",
+      label: "로컬 모델 응답 오류",
+      message:
+        detail?.trim() ||
+        "로컬 모델 응답 처리 중 오류가 발생했습니다. 문서 근거 부족이 아니라 모델 추론 오류이므로 잠시 후 다시 시도해 주세요.",
+    };
+  }
+  if (status === 502 || status === 503 || code === "upstream_unreachable" || code === "api_unreachable") {
+    return {
+      kind: "network",
+      label: "네트워크 연결 오류",
+      message:
+        detail?.trim() ||
+        "서버와의 연결이 일시적으로 중단되었습니다. 문서 근거 부족이 아니라 네트워크 오류이므로 잠시 후 다시 시도해 주세요.",
+    };
+  }
+  return {
+    kind: "validation",
+    label: "요청 처리 오류",
+    message: detail?.trim() || `질의 요청이 실패했습니다${status ? ` (HTTP ${status})` : ""}.`,
+  };
 }
 
 export function fallbackReasonLabelKo(reason: FallbackReason | null | undefined): string {
@@ -308,6 +376,8 @@ export function fallbackReasonLabelKo(reason: FallbackReason | null | undefined)
       return "질문 반복 응답 차단";
     case "refusal_state_contradiction":
       return "보류·결론 상태 충돌 차단";
+    case "unsupported_entity_or_subject":
+      return "원문에 없는 구성요소·개념 감지";
     default:
       return "생성 답변 검증 실패 — 원문 직접 확인";
   }
@@ -317,6 +387,8 @@ export function partialReasonLabelKo(reason: PartialReason): string {
   switch (reason) {
     case "missing_requested_numeric_detail":
       return "질문에서 요구한 기준 수치 또는 경계 조건 일부가 요약에서 생략되었을 수 있습니다. 인용 원문을 함께 확인하세요.";
+    case "missing_boundary_operator":
+      return "원문 청구항의 경계 비교 표현(이상/초과/이하/미만 등)이 요약에서 생략되었을 수 있습니다. 인용 원문의 정확한 조건을 확인하세요.";
     case "incomplete_multi_document_coverage":
       return "복수 문서 비교 질문에서 일부 문서만 요약되었습니다. 아래 추가 검색된 원문 근거를 함께 대조해 주세요.";
     case "partial_evidence_with_limitation":

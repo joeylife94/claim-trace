@@ -146,12 +146,20 @@ FALLBACK_MESSAGES: dict[FallbackReason, str] = {
         "생성 응답의 보류 판정과 답변 문장이 충돌해 자동 답변 표시를 중단했습니다. "
         "아래 검색된 원문 청구항을 직접 확인해 주세요."
     ),
+    FallbackReason.UNSUPPORTED_ENTITY_OR_SUBJECT: (
+        "생성된 요약에 원문 청구항에 존재하지 않는 구성요소 또는 개념이 포함되어 자동 답변 표시를 "
+        "중단했습니다. 아래 검색된 원문 청구항을 직접 확인해 주세요."
+    ),
 }
 
 PARTIAL_REASON_WARNINGS: dict[PartialReason, str] = {
     PartialReason.MISSING_REQUESTED_NUMERIC_DETAIL: (
         "질문에서 요구한 기준 수치 또는 경계 조건이 답변 문장에 일부 생략되었을 수 있습니다. "
         "인용된 원문 청구항의 정확한 수치를 함께 확인하세요."
+    ),
+    PartialReason.MISSING_BOUNDARY_OPERATOR: (
+        "원문 청구항의 경계 비교 표현(이상/초과/이하/미만 등)이 요약 문장에 명시되지 않았습니다. "
+        "인용된 원문 청구항의 정확한 조건 표현을 함께 확인하세요."
     ),
     PartialReason.INCOMPLETE_MULTI_DOCUMENT_COVERAGE: (
         "복수 문서 비교 질문에 대해 일부 문서만 요약되었습니다. 누락된 문서의 검색 원문을 "

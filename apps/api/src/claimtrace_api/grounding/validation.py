@@ -45,8 +45,11 @@ from claimtrace_api.grounding.integrity import (
     detect_partial_reasons,
     find_component_role_conflict,
     find_cross_document_conflict,
+    find_internal_ref_leakage,
     find_operator_or_modifier_mismatch,
+    find_unanswered_requested_unit,
     find_ungrounded_number,
+    find_unsupported_subject_or_entity,
     is_question_echo,
     normalize_for_comparison,
     strip_internal_ev_references,
@@ -222,6 +225,18 @@ def validate_draft(
 
         cleaned_text = strip_internal_ev_references(text)
 
+        leaked_ref = find_internal_ref_leakage(cleaned_text)
+        if leaked_ref is not None:
+            raise GroundedOutputError(
+                GroundedViolation.UNCITED_STATEMENT,
+                message="The model referenced an internal evidence or document tag inside prose.",
+                feedback=(
+                    "never write EV-xxx or DOC-N labels inside the statement text; refer to the "
+                    "actual patent document or component name and put EV-xxx only in evidence_ids"
+                ),
+                fallback_reason=FallbackReason.CROSS_DOCUMENT_ATTRIBUTION_CONFLICT,
+            )
+
         if question and is_question_echo(cleaned_text, question):
             raise GroundedOutputError(
                 GroundedViolation.UNCITED_STATEMENT,
@@ -250,7 +265,9 @@ def validate_draft(
                 fallback_reason=FallbackReason.NUMERIC_OR_OPERATOR_MISMATCH,
             )
 
-        cross_doc_conflict = find_cross_document_conflict(cleaned_text, evidence_ids, catalog)
+        cross_doc_conflict = find_cross_document_conflict(
+            cleaned_text, evidence_ids, catalog, question=question
+        )
         if cross_doc_conflict is not None:
             raise GroundedOutputError(
                 GroundedViolation.UNCITED_STATEMENT,
@@ -265,6 +282,40 @@ def validate_draft(
                 ),
                 fallback_reason=FallbackReason.CROSS_DOCUMENT_ATTRIBUTION_CONFLICT,
             )
+
+        unsupported_entity = find_unsupported_subject_or_entity(cleaned_text, evidence_ids, catalog)
+        if unsupported_entity is not None:
+            raise GroundedOutputError(
+                GroundedViolation.UNCITED_STATEMENT,
+                message=(
+                    "The model introduced a component name, placeholder, or subject absent from "
+                    "the cited claim text."
+                ),
+                feedback=(
+                    "use only component names and technical subjects that actually appear in the "
+                    "cited evidence block; never invent placeholders or unsupported concepts, and "
+                    "if the requested concept is absent set insufficient_evidence=true with "
+                    "supported_statements=[]"
+                ),
+                fallback_reason=FallbackReason.UNSUPPORTED_ENTITY_OR_SUBJECT,
+            )
+
+        if not draft.insufficient_evidence:
+            absent_unit = find_unanswered_requested_unit(question, evidence_ids, catalog)
+            if absent_unit is not None:
+                raise GroundedOutputError(
+                    GroundedViolation.UNCITED_STATEMENT,
+                    message=(
+                        "The question requested a specific measurement unit absent from all "
+                        "cited claims."
+                    ),
+                    feedback=(
+                        "the requested measurement unit is not stated in any supplied claim; "
+                        "set insufficient_evidence=true with insufficient_reason "
+                        "evidence_not_specific_enough and supported_statements=[]"
+                    ),
+                    fallback_reason=FallbackReason.NUMERIC_OR_OPERATOR_MISMATCH,
+                )
 
         role_conflict = find_component_role_conflict(cleaned_text, evidence_ids, catalog)
         if role_conflict is not None:
@@ -292,12 +343,15 @@ def validate_draft(
 
         statements.append(ValidatedStatement(text=cleaned_text, evidence_ids=evidence_ids))
 
-    # Reject refusal-plus-conclusion contradictions. For live questions,
-    # disallow statements alongside outside-document or not-specific-enough
-    # refusals (aligned with system prompt Rule 7); preserve legacy unit tests
-    # calling validate_draft(question=None) or conflicting_evidence partial drafts.
+    # Reject refusal-plus-conclusion contradictions. Disallow statements
+    # alongside outside-document and conflicting_evidence refusals always, and
+    # alongside all insufficiency reasons for live questions (WP3: zero
+    # simultaneous refusal + unverified conclusion).
     if draft.insufficient_evidence and statements:
-        contradictory_reasons = {InsufficientReason.QUESTION_OUTSIDE_AVAILABLE_DOCUMENTS}
+        contradictory_reasons = {
+            InsufficientReason.QUESTION_OUTSIDE_AVAILABLE_DOCUMENTS,
+            InsufficientReason.CONFLICTING_EVIDENCE,
+        }
         if question is not None:
             contradictory_reasons.add(InsufficientReason.EVIDENCE_NOT_SPECIFIC_ENOUGH)
             contradictory_reasons.add(InsufficientReason.NO_RETRIEVED_EVIDENCE)
@@ -309,9 +363,10 @@ def validate_draft(
                     "supported statements."
                 ),
                 feedback=(
-                    "never return both insufficient_evidence=true and supported_statements; "
-                    "if the evidence answers the question, set insufficient_evidence to false "
-                    "and insufficient_reason to null, otherwise return supported_statements as []"
+                    "never return both insufficient_evidence=true and supported_statements "
+                    "(including for conflicting_evidence); if the evidence answers the question, "
+                    "set insufficient_evidence to false and insufficient_reason to null, "
+                    "otherwise return supported_statements as []"
                 ),
                 fallback_reason=FallbackReason.REFUSAL_STATE_CONTRADICTION,
             )
@@ -386,9 +441,24 @@ def validate_draft(
                     "associated control action in your answer"
                 ),
             )
+        if PartialReason.MISSING_BOUNDARY_OPERATOR in partial_reasons:
+            raise GroundedOutputError(
+                GroundedViolation.UNCITED_STATEMENT,
+                message=(
+                    "The answer omitted the comparison operator ('이상'/'초과'/'이하'/'미만') "
+                    "attached to the threshold in the cited claim."
+                ),
+                feedback=(
+                    "include the exact comparison operator (such as '이상', '초과', '이하', or "
+                    "'미만') next to the threshold number as written in the cited claim"
+                ),
+            )
 
     if draft.insufficient_evidence and not statements:
-        answer_status = AnswerStatus.INSUFFICIENT_EVIDENCE
+        if insufficient_reason is InsufficientReason.CONFLICTING_EVIDENCE:
+            answer_status = AnswerStatus.CONFLICTING_EVIDENCE
+        else:
+            answer_status = AnswerStatus.INSUFFICIENT_EVIDENCE
     elif partial_reasons:
         answer_status = AnswerStatus.PARTIALLY_VERIFIED
     else:

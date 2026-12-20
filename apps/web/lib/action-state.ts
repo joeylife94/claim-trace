@@ -109,9 +109,17 @@ export const INITIAL_LLM_STRUCTURED_STATE: LLMStructuredState = {
   prompt: "",
 };
 
+export type GroundedErrorKind =
+  | "network"
+  | "model"
+  | "rate_limit"
+  | "qa_disabled"
+  | "validation";
+
 export type GroundedAnswerState = {
   status: "idle" | "answered" | "error";
   message: string;
+  errorKind?: GroundedErrorKind;
   /** Present only on `status: "answered"`; null while idle or after an error. */
   answer: import("@/lib/grounded").GroundedAnswer | null;
   /** Echoed back so the form keeps what the user asked after a submission. */

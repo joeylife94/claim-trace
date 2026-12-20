@@ -5,7 +5,12 @@ import { PocCtaCard } from "@/components/PocCtaCard";
 import { INITIAL_GROUNDED_STATE, type GroundedAnswerState } from "@/lib/action-state";
 import { IS_DEMO_MODE, loadDemoPresets } from "@/lib/demo";
 import { getDocumentPages, listDocuments, type DocumentPage } from "@/lib/documents";
-import { askGrounded, buildAnswerStatusMessage } from "@/lib/grounded";
+import {
+  askGrounded,
+  buildAnswerStatusMessage,
+  classifyGroundedErrorKo,
+} from "@/lib/grounded";
+import { forwardedClientHeaders } from "@/lib/proxy-headers";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +29,10 @@ export default async function GroundedPage({
   ]);
 
   const demoMode = IS_DEMO_MODE || Boolean(presets?.demo_mode);
+  const qaDisabledByEnv =
+    process.env.NEXT_PUBLIC_QA_DISABLED === "true" ||
+    process.env.GROUNDED_GENERATION_ENABLED === "false";
+  let qaDisabled = qaDisabledByEnv;
   const demoDocIds = new Set(
     (presets?.documents ?? []).map((item) => item.document_id).filter(Boolean) as string[],
   );
@@ -51,14 +60,17 @@ export default async function GroundedPage({
 
   const initialPagesByDoc: Record<string, DocumentPage[]> = {};
 
-  if (matchedPreset?.query) {
+  if (matchedPreset?.query && !qaDisabledByEnv) {
     const scopeId = document ?? matchedPreset.target_document_id ?? "";
-    const outcome = await askGrounded({
-      query: matchedPreset.query,
-      mode: "hybrid",
-      top_k: 6,
-      document_ids: scopeId ? [scopeId] : undefined,
-    });
+    const outcome = await askGrounded(
+      {
+        query: matchedPreset.query,
+        mode: "hybrid",
+        top_k: 6,
+        document_ids: scopeId ? [scopeId] : undefined,
+      },
+      await forwardedClientHeaders(),
+    );
     if (outcome.ok) {
       const { answer } = outcome;
       initialState = {
@@ -92,10 +104,15 @@ export default async function GroundedPage({
         }
       }
     } else {
+      const classified = classifyGroundedErrorKo(null, outcome.errorCode, outcome.detail);
+      if (classified.kind === "qa_disabled") {
+        qaDisabled = true;
+      }
       initialState = {
         ...initialState,
         status: "error",
-        message: outcome.detail,
+        errorKind: classified.kind,
+        message: classified.message,
       };
     }
   }
@@ -125,6 +142,7 @@ export default async function GroundedPage({
             initialState={initialState}
             initialPagesByDoc={initialPagesByDoc}
             demoMode={demoMode}
+            qaDisabled={qaDisabled}
             groundedPresets={groundedPresets}
           />
         </Suspense>

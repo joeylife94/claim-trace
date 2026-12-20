@@ -7,6 +7,7 @@ import {
   generateStructured,
   generateText,
 } from "@/lib/llm";
+import { forwardedClientHeaders } from "@/lib/proxy-headers";
 
 /**
  * Run one plain-text diagnostic generation.
@@ -47,13 +48,16 @@ export async function generateTextAction(
     };
   }
 
-  const outcome = await generateText({
-    prompt,
-    system: system.trim() ? system : undefined,
-    // Fixed at greedy decoding: a diagnostic exists to be reproducible, and the
-    // model is not being asked to be creative.
-    temperature: 0,
-  });
+  const outcome = await generateText(
+    {
+      prompt,
+      system: system.trim() ? system : undefined,
+      // Fixed at greedy decoding: a diagnostic exists to be reproducible, and the
+      // model is not being asked to be creative.
+      temperature: 0,
+    },
+    await forwardedClientHeaders(),
+  );
 
   if (!outcome.ok) {
     return {
@@ -97,7 +101,10 @@ export async function generateStructuredAction(
     };
   }
 
-  const outcome = await generateStructured({ prompt, temperature: 0 });
+  const outcome = await generateStructured(
+    { prompt, temperature: 0 },
+    await forwardedClientHeaders(),
+  );
 
   if (!outcome.ok) {
     return {

@@ -1,6 +1,6 @@
-import { isIP } from "node:net";
 import { NextResponse, type NextRequest } from "next/server";
 import { API_BASE_URL } from "@/lib/api";
+import { buildForwardedClientHeaders } from "@/lib/proxy-headers";
 
 export const dynamic = "force-dynamic";
 
@@ -9,32 +9,6 @@ const ALLOWED_MODES = new Set(["hybrid", "dense", "lexical"]);
 const MAX_REQUEST_BYTES = 16 * 1024;
 /** Strictly above backend unified grounded_timeout_seconds (150s). */
 const UPSTREAM_TIMEOUT_MS = 160_000;
-
-/**
- * Fail-closed X-Forwarded-For sanitizer: if ANY hop is malformed / non-IP,
- * discard the entire header rather than stripping bad hops and promoting an
- * attacker-controlled leading IP.
- */
-function sanitizeForwardedFor(raw: string | null): string | null {
-  if (!raw) return null;
-  const parts = raw
-    .split(",")
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
-  if (parts.length === 0) return null;
-  for (const part of parts) {
-    if (isIP(part) === 0) {
-      return null;
-    }
-  }
-  return parts.join(", ");
-}
-
-function sanitizeSingleIp(raw: string | null): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  return isIP(trimmed) !== 0 ? trimmed : null;
-}
 
 async function readBoundedText(
   request: NextRequest,
@@ -130,15 +104,8 @@ export async function POST(request: NextRequest) {
     // Avoid stale keep-alive socket reset races between Node undici and
     // uvicorn's 5s default keep-alive timeout during long local LLM runs.
     Connection: "close",
+    ...buildForwardedClientHeaders(request.headers),
   };
-  const forwardedFor = sanitizeForwardedFor(request.headers.get("x-forwarded-for"));
-  if (forwardedFor) {
-    headers["X-Forwarded-For"] = forwardedFor;
-  }
-  const realIp = sanitizeSingleIp(request.headers.get("x-real-ip"));
-  if (realIp) {
-    headers["X-Real-IP"] = realIp;
-  }
 
   const timeoutSignal = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
   const combinedSignal = AbortSignal.any([request.signal, timeoutSignal]);

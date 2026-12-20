@@ -2,6 +2,7 @@
 
 import type { SearchClaimsState } from "@/lib/action-state";
 import { IS_DEMO_MODE } from "@/lib/demo";
+import { forwardedClientHeaders } from "@/lib/proxy-headers";
 import {
   MAX_QUERY_LENGTH,
   RETRIEVAL_MODES,
@@ -51,12 +52,15 @@ export async function searchClaimsAction(
     };
   }
 
-  const outcome = await searchClaims({
-    query,
-    mode,
-    top_k: topK,
-    document_ids: documentId ? [documentId] : undefined,
-  });
+  const outcome = await searchClaims(
+    {
+      query,
+      mode,
+      top_k: topK,
+      document_ids: documentId ? [documentId] : undefined,
+    },
+    await forwardedClientHeaders(),
+  );
 
   if (!outcome.ok) {
     return { status: "error", message: outcome.detail, response: null, ...echo };

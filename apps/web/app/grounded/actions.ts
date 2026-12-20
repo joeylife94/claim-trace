@@ -5,7 +5,10 @@ import {
   GROUNDED_TOP_K_CHOICES,
   MAX_QUESTION_LENGTH,
   askGrounded,
+  buildAnswerStatusMessage,
+  classifyGroundedErrorKo,
 } from "@/lib/grounded";
+import { forwardedClientHeaders } from "@/lib/proxy-headers";
 import { RETRIEVAL_MODES, type RetrievalMode } from "@/lib/search";
 
 export async function askGroundedAction(
@@ -31,22 +34,29 @@ export async function askGroundedAction(
     };
   }
 
-  const outcome = await askGrounded({
-    query: question,
-    mode,
-    top_k: topK,
-    document_ids: documentId ? [documentId] : undefined,
-  });
+  const outcome = await askGrounded(
+    {
+      query: question,
+      mode,
+      top_k: topK,
+      document_ids: documentId ? [documentId] : undefined,
+    },
+    await forwardedClientHeaders(),
+  );
 
   if (!outcome.ok) {
-    return { status: "error", message: outcome.detail, answer: null, ...echo };
+    const classified = classifyGroundedErrorKo(null, outcome.errorCode, outcome.detail);
+    return {
+      status: "error",
+      errorKind: classified.kind,
+      message: classified.message,
+      answer: null,
+      ...echo,
+    };
   }
 
   const { answer } = outcome;
-
-  const message = answer.insufficient_evidence
-    ? "문서 근거 부족으로 답변을 보류했습니다."
-    : `인용 위치 연결 완료: 문장 ${answer.statements.length}건, 원문 근거 청구항 ${answer.evidence.length}건을 연결했습니다.`;
+  const message = buildAnswerStatusMessage(answer);
 
   return { status: "answered", message, answer, ...echo };
 }

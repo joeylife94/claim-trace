@@ -142,17 +142,18 @@ def build_preset_grounded_draft(
 
     if ev_claim_1 is not None:
         ids = [ev_claim_1] + ([ev_claim_2] if ev_claim_2 is not None else [])
-        pwm_clause = (
-            " 위험 지수 등급에 따라 펌프 회전수 및 밸브 개도를 PWM 신호로 가변 제어합니다."
+        pwm_sentence = (
+            " 또한 다중 유로 냉각 밸브 구동부는 위험 지수 등급에 따라 펌프 회전수 및 밸브 개도를 "
+            "PWM 신호로 가변 제어합니다."
             if ev_claim_2 is not None
-            else " 냉각을 수행합니다."
+            else ""
         )
         statements.append(
             GroundedStatementDraft(
                 text=(
                     "이상 발열 예측 제어부는 온도 센서 어레이와 전기 계측부의 측정값으로 "
                     "열폭주 위험 지수를 산출하고, 다중 유로 냉각 밸브 구동부가 분기 유로별 "
-                    "냉매 유량을 조절하며" + pwm_clause
+                    "냉매 유량을 조절합니다." + pwm_sentence
                 ),
                 evidence_ids=ids,
             )

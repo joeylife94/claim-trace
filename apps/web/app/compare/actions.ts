@@ -3,6 +3,7 @@
 import type { ClaimComparisonState, CompareClaimsState } from "@/lib/action-state";
 import { COMPARE_TOP_K_CHOICES, compareClaims as compareDemoClaims } from "@/lib/compare";
 import { COMPARISON_TOP_K_CHOICES, compareClaims } from "@/lib/comparison";
+import { forwardedClientHeaders } from "@/lib/proxy-headers";
 import { RETRIEVAL_MODES, type RetrievalMode } from "@/lib/search";
 
 /**
@@ -44,13 +45,16 @@ export async function compareClaimsAction(
     };
   }
 
-  const outcome = await compareClaims({
-    target_document_id: targetDocumentId,
-    target_claim_number: targetClaimNumber,
-    reference_document_id: referenceDocumentId,
-    mode,
-    top_k: topK,
-  });
+  const outcome = await compareClaims(
+    {
+      target_document_id: targetDocumentId,
+      target_claim_number: targetClaimNumber,
+      reference_document_id: referenceDocumentId,
+      mode,
+      top_k: topK,
+    },
+    await forwardedClientHeaders(),
+  );
 
   if (!outcome.ok) {
     return {
@@ -109,13 +113,16 @@ export async function compareWorkspaceAction(
     };
   }
 
-  const outcome = await compareDemoClaims({
-    target_document_id: targetDocumentId,
-    target_claim_number: targetClaimNumber,
-    reference_document_id: referenceDocumentId,
-    mode,
-    top_k: topK,
-  });
+  const outcome = await compareDemoClaims(
+    {
+      target_document_id: targetDocumentId,
+      target_claim_number: targetClaimNumber,
+      reference_document_id: referenceDocumentId,
+      mode,
+      top_k: topK,
+    },
+    await forwardedClientHeaders(),
+  );
 
   if (!outcome.ok) {
     return {

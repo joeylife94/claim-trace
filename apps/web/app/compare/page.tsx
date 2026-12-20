@@ -7,6 +7,7 @@ import { getClaims } from "@/lib/claims";
 import { compareClaims } from "@/lib/compare";
 import { IS_DEMO_MODE, loadDemoPresets } from "@/lib/demo";
 import { getDocumentPages, listDocuments, type DocumentPage } from "@/lib/documents";
+import { forwardedClientHeaders } from "@/lib/proxy-headers";
 
 export const dynamic = "force-dynamic";
 
@@ -111,13 +112,16 @@ export default async function ComparePage({
     referenceDocumentId &&
     targetDocumentId !== referenceDocumentId
   ) {
-    const outcome = await compareClaims({
-      target_document_id: targetDocumentId,
-      target_claim_number: targetClaimNumber,
-      reference_document_id: referenceDocumentId,
-      mode: "hybrid",
-      top_k: 5,
-    });
+    const outcome = await compareClaims(
+      {
+        target_document_id: targetDocumentId,
+        target_claim_number: targetClaimNumber,
+        reference_document_id: referenceDocumentId,
+        mode: "hybrid",
+        top_k: 5,
+      },
+      await forwardedClientHeaders(),
+    );
     if (outcome.ok) {
       const { result } = outcome;
       initialState = {

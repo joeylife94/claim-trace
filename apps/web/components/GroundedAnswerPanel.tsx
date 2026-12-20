@@ -17,6 +17,7 @@ import {
   GROUNDED_TOP_K_CHOICES,
   MAX_QUESTION_LENGTH,
   buildAnswerStatusMessage,
+  classifyGroundedErrorKo,
   evidenceSummary,
   evidenceSummaryKo,
   fallbackReasonLabelKo,
@@ -62,7 +63,7 @@ function firstSelectionFromAnswer(answer: GroundedAnswer | null): SourceSelectio
 
 function generationSourceBadge(answer: GroundedAnswer): {
   label: string;
-  tone: "ok" | "warn";
+  tone: "info" | "warn";
 } {
   if (!answer.generation) {
     return { label: "검색 근거 없음 (모델 호출 생략)", tone: "warn" };
@@ -73,7 +74,7 @@ function generationSourceBadge(answer: GroundedAnswer): {
   if (answer.generation.provider === "fake") {
     return { label: "테스트 응답 (fake provider)", tone: "warn" };
   }
-  return { label: "실시간 로컬 AI 생성", tone: "ok" };
+  return { label: "실시간 로컬 AI 요약", tone: "info" };
 }
 
 /**
@@ -92,6 +93,7 @@ export function GroundedAnswerPanel({
   initialState,
   initialPagesByDoc = {},
   demoMode = false,
+  qaDisabled: initialQaDisabled = false,
   groundedPresets = [],
 }: {
   routeKey?: string;
@@ -101,6 +103,7 @@ export function GroundedAnswerPanel({
   initialState: GroundedAnswerState;
   initialPagesByDoc?: Record<string, DocumentPage[]>;
   demoMode?: boolean;
+  qaDisabled?: boolean;
   groundedPresets?: DemoScenario[];
 }) {
   const searchParams = useSearchParams();
@@ -115,6 +118,7 @@ export function GroundedAnswerPanel({
   const [documentInput, setDocumentInput] = useState(initialState.documentId);
   const [topKInput, setTopKInput] = useState<number>(initialState.topK);
   const [isPending, setIsPending] = useState(false);
+  const [qaDisabled, setQaDisabled] = useState(initialQaDisabled);
 
   const [manualSelection, setManualSelection] = useState<{
     answerRef: GroundedAnswer | null;
@@ -241,16 +245,33 @@ export function GroundedAnswerPanel({
       }
 
       if (!response.ok) {
-        let detail = `질의 요청이 실패했습니다 (HTTP ${response.status}).`;
+        let errorCode: string | null = null;
+        let detail: string | null = null;
         try {
-          const errorBody = (await response.json()) as { detail?: string };
+          const errorBody = (await response.json()) as {
+            detail?: string;
+            error_code?: string;
+          };
+          if (typeof errorBody.error_code === "string") {
+            errorCode = errorBody.error_code;
+          }
           if (typeof errorBody.detail === "string" && errorBody.detail.trim()) {
             detail = errorBody.detail;
           }
         } catch {
           // Keep status-based message when response body is not JSON.
         }
-        setState({ status: "error", message: detail, answer: null, ...echo });
+        const classified = classifyGroundedErrorKo(response.status, errorCode, detail);
+        if (classified.kind === "qa_disabled") {
+          setQaDisabled(true);
+        }
+        setState({
+          status: "error",
+          errorKind: classified.kind,
+          message: `${classified.label}: ${classified.message}`,
+          answer: null,
+          ...echo,
+        });
         return;
       }
 
@@ -271,7 +292,9 @@ export function GroundedAnswerPanel({
       }
       setState({
         status: "error",
-        message: "질의 처리 중 네트워크 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+        errorKind: "network",
+        message:
+          "네트워크 연결 오류: 질의 처리 중 서버 연결이 일시적으로 중단되었습니다. 문서 근거 부족이 아니라 네트워크 오류이므로 잠시 후 다시 시도해 주세요.",
         answer: null,
         ...echo,
       });
@@ -293,11 +316,11 @@ export function GroundedAnswerPanel({
   return (
     <div className="workspace-split">
       <div className="workspace-main">
-        {demoMode && groundedPresets.length > 0 && (
+        {demoMode && groundedPresets.length > 0 && !qaDisabled && (
           <section className="panel" aria-labelledby="preset-strip-heading">
             <div className="panel-header">
               <h2 id="preset-strip-heading">사전 검증 예시 (즉시 체험)</h2>
-              <span className="badge" data-tone="ok">
+              <span className="badge" data-tone="info">
                 예시 응답 · 실 DB 원문 대조
               </span>
             </div>
@@ -339,13 +362,35 @@ export function GroundedAnswerPanel({
               {demoMode ? "직접 질의 (로컬 온프레미스 AI 실시간 추론)" : "Ask a question"}
             </h2>
             {demoMode && (
-              <span className="badge" data-tone="ok">
-                근거 태그 강제 연결
+              <span className="badge" data-tone={qaDisabled ? "warn" : "info"}>
+                {qaDisabled ? "생성 Q&A 일시 비활성화" : "근거 태그 강제 연결"}
               </span>
             )}
           </div>
 
-          <form onSubmit={handleSubmit} className="search-form">
+          {qaDisabled ? (
+            <div className="hallucination-guard-box" role="status" data-qa-disabled="true">
+              <p className="hallucination-guard-title">
+                현재 생성형 Q&amp;A 기능이 안전 모드에서 일시 비활성화되어 있습니다
+              </p>
+              <p className="grounded-limitation">
+                원문 검색, 청구항 교차 비교, 문서별 원문 하이라이트 뷰어는 모두 정상 동작합니다.
+                아래 핵심 기능을 바로 이용해 주세요.
+              </p>
+              <div className="badge-row" style={{ marginTop: "0.75rem" }}>
+                <Link href="/search" className="secondary-button">
+                  청구항 검색 열기
+                </Link>
+                <Link href="/compare" className="secondary-button">
+                  청구항 교차 비교 열기
+                </Link>
+                <Link href="/documents" className="secondary-button">
+                  탑재 문서 목록 보기
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="search-form">
             <label className="search-field">
               <span>{demoMode ? "질문 내용" : "Question"}</span>
               <input
@@ -418,8 +463,9 @@ export function GroundedAnswerPanel({
               </button>
             </div>
           </form>
+          )}
 
-          {state.status !== "idle" && (
+          {state.status !== "idle" && !qaDisabled && (
             <div
               className="notice"
               data-tone={
@@ -427,22 +473,25 @@ export function GroundedAnswerPanel({
                   ? "error"
                   : state.answer && resolveAnswerStatus(state.answer) !== "verified"
                     ? "warn"
-                    : "success"
+                    : "info"
               }
+              data-error-kind={state.errorKind ?? undefined}
               role="status"
             >
               <p style={{ margin: 0 }}>{state.message}</p>
-              {state.status === "error" && questionInput.trim().length > 0 && (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  style={{ marginTop: "0.5rem" }}
-                  disabled={isPending}
-                  onClick={() => void submitQuestion()}
-                >
-                  {isPending ? "재시도 중..." : "같은 질문 다시 시도"}
-                </button>
-              )}
+              {state.status === "error" &&
+                state.errorKind !== "qa_disabled" &&
+                questionInput.trim().length > 0 && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    style={{ marginTop: "0.5rem" }}
+                    disabled={isPending}
+                    onClick={() => void submitQuestion()}
+                  >
+                    {isPending ? "재시도 중..." : "같은 질문 다시 시도"}
+                  </button>
+                )}
             </div>
           )}
         </section>
@@ -494,31 +543,38 @@ function AnswerPanels({
   const partialReasons = answer.partial_reasons ?? [];
 
   const statusBadge =
-    answerStatus === "insufficient_evidence"
+    answerStatus === "conflicting_evidence"
       ? {
           tone: "warn" as const,
-          label: demoMode
-            ? insufficientReasonLabelKo(answer.insufficient_reason)
-            : insufficientReasonLabel(answer.insufficient_reason),
+          label: demoMode ? "청구항 간 내용 상충 · 답변 보류" : "Conflicting evidence",
         }
-      : answerStatus === "evidence_only_fallback"
+      : answerStatus === "insufficient_evidence"
         ? {
             tone: "warn" as const,
             label: demoMode
-              ? fallbackReasonLabelKo(answer.fallback_reason)
-              : "Evidence-only fallback",
+              ? insufficientReasonLabelKo(answer.insufficient_reason)
+              : insufficientReasonLabel(answer.insufficient_reason),
           }
-        : answerStatus === "partially_verified"
+        : answerStatus === "evidence_only_fallback"
           ? {
               tone: "warn" as const,
               label: demoMode
-                ? "부분 검증 답변 · 원문 대조 필수"
-                : "Partially verified",
+                ? `자동 요약 보류 · ${fallbackReasonLabelKo(answer.fallback_reason)}`
+                : "Evidence-only fallback",
             }
-          : {
-              tone: "ok" as const,
-              label: demoMode ? "인용 위치 연결 완료 · 원문 직접 확인 권장" : "Citations resolved",
-            };
+          : answerStatus === "partially_verified"
+            ? {
+                tone: "warn" as const,
+                label: demoMode
+                  ? "부분 요약 · 누락 항목 원문 대조 필수"
+                  : "Partially verified",
+              }
+            : {
+                tone: "info" as const,
+                label: demoMode
+                  ? "인용 위치 확인됨 · AI 요약 원문 대조 필요"
+                  : "Citation coordinates verified · verify summary against source",
+              };
 
   return (
     <>
@@ -531,11 +587,41 @@ function AnswerPanels({
                 {sourceBadge.label}
               </span>
             )}
-            <span className="badge" data-tone={statusBadge.tone}>
+            <span className="badge" data-tone={statusBadge.tone} data-verification-badge="true">
               {statusBadge.label}
             </span>
           </div>
         </div>
+
+        {(answerStatus === "verified" || answerStatus === "partially_verified") && demoMode && (
+          <p className="verification-scope-note" data-verification-scope="true">
+            <strong>검증 범위 안내:</strong> 서버는 각 <code>[EV-xxx]</code> 태그가 실제 저장된
+            원문 페이지·문자 구간을 가리킴과 기본 수치·문서 경계 일관성을 확인했습니다. 다만 AI
+            요약 문장의 최종 기술적·법률적 정확성은 자동 보증되지 않으므로 연결된 원문 청구항을
+            직접 대조해 확인하세요.
+          </p>
+        )}
+
+        {answerStatus === "conflicting_evidence" && (
+          <div className="hallucination-guard-box" role="region" aria-label="근거 상충 보류 안내">
+            <p className="hallucination-guard-title">
+              {demoMode
+                ? "검색된 청구항 간 내용 상충 — 단정적 결론 대신 답변을 보류했습니다"
+                : "Conflicting evidence — answer withheld"}
+            </p>
+            <p className="grounded-limitation">
+              {demoMode
+                ? insufficientExplanationKo("conflicting_evidence", answer.retrieval)
+                : limitationSentence(answer)}
+            </p>
+            {demoMode && (
+              <p className="meta" style={{ marginTop: "0.4rem" }}>
+                서로 상충되는 근거가 존재하는 경우 ClaimTrace는 임의로 한쪽 결론을 선택하지 않고
+                단정적 문장을 출력하지 않습니다.
+              </p>
+            )}
+          </div>
+        )}
 
         {answerStatus === "insufficient_evidence" && (
           <div className="hallucination-guard-box" role="region" aria-label="근거 부족 보류 안내">
@@ -552,8 +638,9 @@ function AnswerPanels({
             {demoMode && (
               <p className="meta" style={{ marginTop: "0.4rem" }}>
                 ClaimTrace는 서버가 발급한 원문 근거(<code>EV-xxx</code>)에 연결되지 않는 문장은
-                출력 단계에서 차단합니다. 근거가 불충분하면 수치를 추측하는 대신 보류 상태(
-                <code>{answer.insufficient_reason ?? "insufficient_evidence"}</code>)를 명시합니다.
+                출력 단계에서 차단합니다. 근거가 불충분하면 수치를 추측하는 대신 보류 사유(
+                <strong>{insufficientReasonLabelKo(answer.insufficient_reason)}</strong>)를
+                명시합니다.
               </p>
             )}
           </div>
@@ -567,14 +654,14 @@ function AnswerPanels({
           >
             <p className="hallucination-guard-title">
               {demoMode
-                ? "생성 답변 검증 보류 — 검색된 원문 근거를 직접 확인하세요"
-                : "Generated answer withheld — review retrieved evidence directly"}
+                ? "자동 요약 보류 — 검색된 원문 근거를 직접 확인하세요"
+                : "Generated summary withheld — review retrieved evidence directly"}
             </p>
             <p className="grounded-limitation">{answer.answer}</p>
             <p className="meta" style={{ marginTop: "0.4rem" }}>
-              차단 사유: <code>{answer.fallback_reason ?? "validation_failed"}</code> · 잘못된
-              문서 조건 혼동이나 질문 반복을 정상 답변으로 표시하지 않기 위해 자동 요약을 생략하고,
-              아래 검색된 원문 청구항을 문서별로 구분해 제공합니다.
+              차단 사유: <strong>{fallbackReasonLabelKo(answer.fallback_reason)}</strong> ·
+              신뢰성이 확인되지 않은 AI 설명을 정상 답변으로 표시하지 않기 위해 자동 요약을
+              제거하고, 아래 검색된 원문 청구항을 문서별로 구분해 제공합니다.
             </p>
           </div>
         )}
@@ -643,7 +730,9 @@ function AnswerPanels({
         <RunSummary answer={answer} demoMode={demoMode} />
       </section>
 
-      {answer.evidence.length > 0 && answerStatus !== "insufficient_evidence" && (
+      {answer.evidence.length > 0 &&
+        answerStatus !== "insufficient_evidence" &&
+        answerStatus !== "conflicting_evidence" && (
         <section className="panel" aria-labelledby="evidence-heading">
           <div className="panel-header">
             <h2 id="evidence-heading">
