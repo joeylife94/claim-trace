@@ -204,7 +204,7 @@ def enforce_demo_rate_limit(request: Request, settings: SettingsDep) -> None:
     limiter: SlidingWindowRateLimiter | None = getattr(request.app.state, "demo_rate_limiter", None)
     if limiter is None:
         return
-    client_ip = client_ip_from_request(request)
+    client_ip = client_ip_from_request(request, trusted_proxy_cidrs=settings.trusted_proxy_cidrs)
     if not limiter.allow(client_ip):
         raise AppError(
             ErrorCode.RATE_LIMIT_EXCEEDED,

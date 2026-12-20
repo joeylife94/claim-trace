@@ -38,6 +38,19 @@ from claimtrace_api.grounding.evidence import (
     EvidenceEntry,
     is_well_formed_evidence_id,
 )
+from claimtrace_api.grounding.integrity import (
+    AnswerStatus,
+    FallbackReason,
+    PartialReason,
+    detect_partial_reasons,
+    find_component_role_conflict,
+    find_cross_document_conflict,
+    find_operator_or_modifier_mismatch,
+    find_ungrounded_number,
+    is_question_echo,
+    normalize_for_comparison,
+    strip_internal_ev_references,
+)
 
 
 class GroundedViolation(StrEnum):
@@ -72,11 +85,23 @@ class GroundedOutputError(Exception):
     :func:`claimtrace_api.grounding.context.repair_instruction`.
     """
 
-    def __init__(self, violation: GroundedViolation, *, message: str, feedback: str) -> None:
+    def __init__(
+        self,
+        violation: GroundedViolation,
+        *,
+        message: str,
+        feedback: str,
+        fallback_reason: FallbackReason | None = None,
+    ) -> None:
         super().__init__(message)
         self.violation = violation
         self.message = message
         self.feedback = feedback
+        #: When set, the failure is a semantic/attribution/integrity violation
+        #: eligible for WP3 Evidence-only Fallback if bounded repair still fails.
+        #: Structural citation defects (such as unknown/malformed EV ids) leave
+        #: this as ``None`` and keep raising the hard grounding AppError.
+        self.fallback_reason = fallback_reason
 
     @property
     def is_repairable(self) -> bool:
@@ -134,6 +159,8 @@ class ValidatedAnswer:
     #: than hidden: the reader should know the model said something that was
     #: dropped, even though what it said carried no information.
     dropped_filler_count: int = 0
+    answer_status: AnswerStatus = AnswerStatus.VERIFIED
+    partial_reasons: tuple[PartialReason, ...] = ()
 
 
 def validate_draft(
@@ -141,6 +168,8 @@ def validate_draft(
     *,
     catalog: EvidenceCatalog,
     limits: OutputLimits,
+    question: str | None = None,
+    require_completeness: bool = False,
 ) -> ValidatedAnswer:
     """Check a draft against the catalog and the configured ceilings.
 
@@ -161,6 +190,7 @@ def validate_draft(
         )
 
     statements: list[ValidatedStatement] = []
+    seen_stmt_keys: set[str] = set()
     dropped = 0
 
     for statement in draft.supported_statements:
@@ -190,8 +220,101 @@ def validate_draft(
             dropped += 1
             continue
 
-        _check_numeric_grounding(text, evidence_ids, catalog)
-        statements.append(ValidatedStatement(text=text, evidence_ids=evidence_ids))
+        cleaned_text = strip_internal_ev_references(text)
+
+        if question and is_question_echo(cleaned_text, question):
+            raise GroundedOutputError(
+                GroundedViolation.UNCITED_STATEMENT,
+                message="The model repeated the question instead of answering from the evidence.",
+                feedback=(
+                    "you repeated the question instead of answering it; state the actual facts "
+                    "from the cited evidence in declarative sentences"
+                ),
+                fallback_reason=FallbackReason.QUESTION_ECHO_DETECTED,
+            )
+
+        _check_numeric_grounding(cleaned_text, evidence_ids, catalog)
+
+        operator_mismatch = find_operator_or_modifier_mismatch(cleaned_text, evidence_ids, catalog)
+        if operator_mismatch is not None:
+            raise GroundedOutputError(
+                GroundedViolation.UNCITED_STATEMENT,
+                message=(
+                    "The model altered a numeric comparison operator or valve action modifier "
+                    "from the cited claim text."
+                ),
+                feedback=(
+                    "keep the exact comparison operator (such as '이상' vs '초과' or '이하' vs "
+                    "'미만') and valve action wording from the cited evidence block"
+                ),
+                fallback_reason=FallbackReason.NUMERIC_OR_OPERATOR_MISMATCH,
+            )
+
+        cross_doc_conflict = find_cross_document_conflict(cleaned_text, evidence_ids, catalog)
+        if cross_doc_conflict is not None:
+            raise GroundedOutputError(
+                GroundedViolation.UNCITED_STATEMENT,
+                message=(
+                    "The model attributed a system name or technical condition from one document "
+                    "to an evidence citation from a different document."
+                ),
+                feedback=(
+                    "you mixed a system name or technical term from another document into a "
+                    "citation from a different document; keep each document strictly separate "
+                    "and cite only EV-xxx ids from the document each statement describes"
+                ),
+                fallback_reason=FallbackReason.CROSS_DOCUMENT_ATTRIBUTION_CONFLICT,
+            )
+
+        role_conflict = find_component_role_conflict(cleaned_text, evidence_ids, catalog)
+        if role_conflict is not None:
+            raise GroundedOutputError(
+                GroundedViolation.UNCITED_STATEMENT,
+                message=(
+                    "The model attributed an action to a different component than the one "
+                    "specified in the cited claim."
+                ),
+                feedback=(
+                    "match each component name strictly to its own action from the cited Korean "
+                    "claim ('[동작]하는 [구성요소]' -> '[구성요소]는 [동작]한다') "
+                    "without swapping roles"
+                ),
+                fallback_reason=FallbackReason.ROLE_ATTRIBUTION_CONFLICT,
+            )
+
+        # Collapse exact/normalized duplicate statements (e.g. small models
+        # repeating the identical sentence two or three times).
+        dedup_key = normalize_for_comparison(cleaned_text)
+        if dedup_key in seen_stmt_keys:
+            dropped += 1
+            continue
+        seen_stmt_keys.add(dedup_key)
+
+        statements.append(ValidatedStatement(text=cleaned_text, evidence_ids=evidence_ids))
+
+    # Reject refusal-plus-conclusion contradictions. For live questions,
+    # disallow statements alongside outside-document or not-specific-enough
+    # refusals (aligned with system prompt Rule 7); preserve legacy unit tests
+    # calling validate_draft(question=None) or conflicting_evidence partial drafts.
+    if draft.insufficient_evidence and statements:
+        contradictory_reasons = {InsufficientReason.QUESTION_OUTSIDE_AVAILABLE_DOCUMENTS}
+        if question is not None:
+            contradictory_reasons.add(InsufficientReason.EVIDENCE_NOT_SPECIFIC_ENOUGH)
+            contradictory_reasons.add(InsufficientReason.NO_RETRIEVED_EVIDENCE)
+        if draft.insufficient_reason in contradictory_reasons:
+            raise GroundedOutputError(
+                GroundedViolation.CONTRADICTORY_INSUFFICIENCY,
+                message=(
+                    "The model declared insufficient evidence while also returning "
+                    "supported statements."
+                ),
+                feedback=(
+                    "never return both insufficient_evidence=true and supported_statements; "
+                    "if the evidence answers the question, set insufficient_evidence to false "
+                    "and insufficient_reason to null, otherwise return supported_statements as []"
+                ),
+                fallback_reason=FallbackReason.REFUSAL_STATE_CONTRADICTION,
+            )
 
     if (
         not draft.insufficient_evidence
@@ -234,6 +357,43 @@ def validate_draft(
         insufficient_reason = InsufficientReason.EVIDENCE_NOT_SPECIFIC_ENOUGH
 
     cited_ids = {evidence_id for statement in statements for evidence_id in statement.evidence_ids}
+    partial_reasons = detect_partial_reasons(
+        question=question,
+        statements=[(s.text, s.evidence_ids) for s in statements],
+        cited_evidence_ids=cited_ids,
+        catalog=catalog,
+        insufficient_evidence=draft.insufficient_evidence,
+    )
+
+    if require_completeness and not draft.insufficient_evidence and partial_reasons:
+        if PartialReason.INCOMPLETE_MULTI_DOCUMENT_COVERAGE in partial_reasons:
+            raise GroundedOutputError(
+                GroundedViolation.UNCITED_STATEMENT,
+                message="The answer covered only one document for a multi-document comparison.",
+                feedback=(
+                    "the question asks to compare multiple documents present in the supplied "
+                    "evidence; write separate statements for each relevant document using its "
+                    "own EV-xxx id and exact threshold numbers"
+                ),
+            )
+        if PartialReason.MISSING_REQUESTED_NUMERIC_DETAIL in partial_reasons:
+            raise GroundedOutputError(
+                GroundedViolation.UNCITED_STATEMENT,
+                message="The answer omitted a requested numeric threshold present in the evidence.",
+                feedback=(
+                    "the question asks for a numeric threshold or value that is explicitly stated "
+                    "in the cited claim; include the exact number, unit, comparison operator, and "
+                    "associated control action in your answer"
+                ),
+            )
+
+    if draft.insufficient_evidence and not statements:
+        answer_status = AnswerStatus.INSUFFICIENT_EVIDENCE
+    elif partial_reasons:
+        answer_status = AnswerStatus.PARTIALLY_VERIFIED
+    else:
+        answer_status = AnswerStatus.VERIFIED
+
     return ValidatedAnswer(
         statements=tuple(statements),
         # Catalog order, not citation order: the evidence list is a stable
@@ -243,6 +403,8 @@ def validate_draft(
         insufficient_evidence=draft.insufficient_evidence,
         insufficient_reason=insufficient_reason,
         dropped_filler_count=dropped,
+        answer_status=answer_status,
+        partial_reasons=partial_reasons,
     )
 
 
@@ -399,47 +561,48 @@ _NUMERIC_QUANTITY_RE = re.compile(
 _CLAIM_REF_PREFIX_RE = re.compile(r"(?:청구항|제|claim|ev-)\s*$", re.IGNORECASE)
 
 
+_FACTUAL_PREDICATE_CUE_RE = re.compile(
+    r"(?:\d+|포함|측정|검출|제어|구동|작동|개방|확대|축소|분배|공급|판정|출력|전송|송신|보고|적용|"
+    r"includes?|measures?|detects?|controls?|opens?|outputs?)",
+    re.IGNORECASE,
+)
+
+
 def _is_negative_absence_claim(text: str) -> bool:
-    """Whether a statement is a standalone absence claim without a partial factual clause."""
-    if _CONTRASTIVE_CLAUSE_RE.search(text) is not None:
+    """Whether a statement is a standalone absence claim without a partial factual clause.
+
+    When a contrastive marker ("~이지만", "그러나", "although") is present,
+    the non-absence clause must carry an actual factual predicate (not merely
+    a topic label like "LFP 배터리 관련 특허이지만 ...") to avoid being treated
+    as a pure absence disclaimer.
+    """
+    if _NEGATIVE_ABSENCE_PHRASES.search(text) is None:
         return False
-    return _NEGATIVE_ABSENCE_PHRASES.search(text) is not None
+    if _CONTRASTIVE_CLAUSE_RE.search(text) is None:
+        return True
+    parts = _CONTRASTIVE_CLAUSE_RE.split(text)
+    other_clauses = [
+        p.strip() for p in parts if p.strip() and _NEGATIVE_ABSENCE_PHRASES.search(p) is None
+    ]
+    return not any(_FACTUAL_PREDICATE_CUE_RE.search(clause) is not None for clause in other_clauses)
 
 
 def _check_numeric_grounding(
     text: str, evidence_ids: tuple[str, ...], catalog: EvidenceCatalog
 ) -> None:
-    """Reject statements that introduce numeric values absent from their cited claims."""
-    cited_corpus = "\n".join(
-        unicodedata.normalize("NFKC", catalog.get(eid).candidate.text)
-        for eid in evidence_ids
-        if catalog.contains(eid)
-    )
-    cited_compact = cited_corpus.replace(",", "")
-    normalised = unicodedata.normalize("NFKC", text)
-
-    for match in _NUMERIC_QUANTITY_RE.finditer(normalised):
-        raw_num = match.group("num")
-        unit = match.group("unit")
-        compact_num = raw_num.replace(",", "")
-        prefix = normalised[max(0, match.start() - 12) : match.start()]
-        if _CLAIM_REF_PREFIX_RE.search(prefix):
-            continue
-        # Only enforce on numbers with >= 2 digits or an explicit measurement unit
-        # so ordinary small counts ("두", "1개", "2종") are not falsely flagged.
-        digits_only = compact_num.replace(".", "")
-        if len(digits_only) < 2 and not unit:
-            continue
-        if compact_num not in cited_compact and raw_num not in cited_corpus:
-            raise GroundedOutputError(
-                GroundedViolation.UNCITED_STATEMENT,
-                message="The model stated a numeric value that is not in the cited evidence.",
-                feedback=(
-                    "you wrote a numeric value that does not appear in the cited evidence; "
-                    "never invent numbers, and set insufficient_evidence to true with "
-                    "supported_statements as [] if the requested value is absent"
-                ),
-            )
+    """Reject statements that introduce numeric values or units absent from cited claims."""
+    offending = find_ungrounded_number(text, evidence_ids, catalog)
+    if offending is not None:
+        raise GroundedOutputError(
+            GroundedViolation.UNCITED_STATEMENT,
+            message="The model stated a numeric value or unit that is not in the cited evidence.",
+            feedback=(
+                "you wrote a numeric value or unit that does not appear in the cited evidence; "
+                "never invent numbers or alter units, and set insufficient_evidence to true with "
+                "supported_statements as [] if the requested value is absent"
+            ),
+            fallback_reason=FallbackReason.NUMERIC_OR_OPERATOR_MISMATCH,
+        )
 
 
 def _content_length(text: str) -> int:

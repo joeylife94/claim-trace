@@ -8,11 +8,14 @@ Only ephemeral monotonic timestamps per client IP bucket are retained.
 from __future__ import annotations
 
 import ipaddress
+import logging
 import threading
 import time
 from collections import deque
 
 from fastapi import Request
+
+logger = logging.getLogger(__name__)
 
 #: Hard ceiling on tracked client keys so distinct-IP scans cannot grow memory
 #: without bound even within a single sliding window.
@@ -78,51 +81,96 @@ class SlidingWindowRateLimiter:
             self._buckets.clear()
 
 
-_TRUSTED_PROXY_NETWORKS = (
-    ipaddress.ip_network("127.0.0.0/8"),
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-    ipaddress.ip_network("100.64.0.0/10"),
-    ipaddress.ip_network("169.254.0.0/16"),
+_DEFAULT_TRUSTED_PROXY_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
+    ipaddress.ip_network("127.0.0.1/32"),
     ipaddress.ip_network("::1/128"),
-    ipaddress.ip_network("fc00::/7"),
-    ipaddress.ip_network("fe80::/10"),
+    ipaddress.ip_network("172.16.0.0/12"),
 )
 
 
-def _is_trusted_proxy_peer(host: str | None) -> bool:
-    """Return True when the immediate TCP peer is a local/private reverse proxy."""
-    if not host:
+def parse_trusted_proxy_networks(
+    cidrs: str | list[str] | tuple[str, ...] | None,
+) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    """Parse configured trusted proxy CIDRs, failing closed on invalid entries."""
+    if cidrs is None:
+        return _DEFAULT_TRUSTED_PROXY_NETWORKS
+    items = cidrs.split(",") if isinstance(cidrs, str) else cidrs
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for raw in items:
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(cleaned, strict=False))
+        except ValueError:
+            logger.warning("Ignoring invalid CIDR entry in TRUSTED_PROXY_CIDRS")
+            continue
+    return tuple(networks)
+
+
+def _parse_valid_ip(raw: str | None) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    if not raw:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    try:
+        addr = ipaddress.ip_address(cleaned)
+    except ValueError:
+        return None
+    # Unwrap IPv4-mapped IPv6 addresses (e.g. ::ffff:172.19.0.3 -> 172.19.0.3)
+    # so trusted-proxy checks and rate-limit buckets cannot be split or bypassed.
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        return addr.ipv4_mapped
+    return addr
+
+
+def _is_trusted_proxy_peer(
+    host: str | None,
+    *,
+    trusted_networks: tuple[
+        ipaddress.IPv4Network | ipaddress.IPv6Network, ...
+    ] = _DEFAULT_TRUSTED_PROXY_NETWORKS,
+) -> bool:
+    """Return True only when the immediate TCP peer is an explicitly trusted proxy."""
+    if not host or not trusted_networks:
         return False
     if host in {"testclient", "localhost"}:
-        return True
-    try:
-        addr = ipaddress.ip_address(host)
-    except ValueError:
+        loopback = ipaddress.ip_address("127.0.0.1")
+        return any(loopback in network for network in trusted_networks)
+    addr = _parse_valid_ip(host)
+    if addr is None:
         return False
-    return any(addr in network for network in _TRUSTED_PROXY_NETWORKS)
+    return any(addr in network for network in trusted_networks)
 
 
-def client_ip_from_request(request: Request) -> str:
-    """Extract caller IP, honouring proxy headers only from trusted local/private peers.
-
-    When multiple hops appear in ``X-Forwarded-For``, selects the rightmost
-    untrusted address (the hop appended by the edge reverse proxy) rather than
-    the leftmost address, preventing clients from rotating fake leading headers
-    to bypass per-IP throttling.
-    """
-    peer_host = request.client.host if request.client else None
-    if _is_trusted_proxy_peer(peer_host):
+def client_ip_from_request(
+    request: Request,
+    *,
+    trusted_proxy_cidrs: str | list[str] | tuple[str, ...] | None = None,
+) -> str:
+    """Extract caller IP, honouring proxy headers only from explicitly trusted peers."""
+    trusted_networks = parse_trusted_proxy_networks(trusted_proxy_cidrs)
+    raw_peer = request.client.host if request.client else None
+    parsed_peer = _parse_valid_ip(raw_peer)
+    canonical_peer = str(parsed_peer) if parsed_peer is not None else (raw_peer or "unknown")
+    if _is_trusted_proxy_peer(raw_peer, trusted_networks=trusted_networks):
         forwarded = request.headers.get("x-forwarded-for")
         if forwarded:
             hops = [part.strip() for part in forwarded.split(",") if part.strip()]
+            rightmost_valid: str | None = None
             for hop in reversed(hops):
-                if not _is_trusted_proxy_peer(hop):
-                    return hop
-            if hops:
-                return hops[-1]
-        real_ip = request.headers.get("x-real-ip")
-        if real_ip and real_ip.strip():
-            return real_ip.strip()
-    return peer_host or "unknown"
+                addr = _parse_valid_ip(hop)
+                if addr is None:
+                    return canonical_peer
+                canonical = str(addr)
+                if rightmost_valid is None:
+                    rightmost_valid = canonical
+                if not any(addr in network for network in trusted_networks):
+                    return canonical
+            if rightmost_valid is not None:
+                return rightmost_valid
+        real_ip = _parse_valid_ip(request.headers.get("x-real-ip"))
+        if real_ip is not None:
+            return str(real_ip)
+    return canonical_peer

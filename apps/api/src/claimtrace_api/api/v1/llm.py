@@ -22,7 +22,12 @@ from http import HTTPStatus
 
 from fastapi import APIRouter, Depends
 
-from claimtrace_api.api.deps import LLMServiceDep, SettingsDep, require_writable_mode
+from claimtrace_api.api.deps import (
+    LLMServiceDep,
+    SettingsDep,
+    enforce_demo_rate_limit,
+    require_writable_mode,
+)
 from claimtrace_api.core.config import Settings
 from claimtrace_api.core.errors import AppError, ErrorCode
 from claimtrace_api.llm.models import GenerationResponse, ProviderMetadata
@@ -73,25 +78,38 @@ _SMOKE_TEST_SYSTEM = (
         "Contains no credentials. The base URL is reported with any userinfo "
         "component removed."
     ),
+    dependencies=[Depends(enforce_demo_rate_limit)],
 )
 async def llm_status(service: LLMServiceDep, settings: SettingsDep) -> LLMStatusResponse:
     metadata = service.get_metadata()
     health = await service.check_health()
 
+    # In read-only DEMO_MODE, avoid exposing internal upstream network URLs
+    # (such as http://ollama:11434), digests, or verbose operator diagnostics.
+    exposed_base_url = None if settings.demo_mode else metadata.base_url
+    exposed_model_version = None if settings.demo_mode else metadata.model_version
+    exposed_error_code = None if settings.demo_mode else health.error_code
+    exposed_detail = (
+        (
+            "Local LLM provider is ready."
+            if health.available and health.model_available
+            else "Local LLM provider is temporarily unavailable."
+        )
+        if settings.demo_mode
+        else health.detail
+    )
+
     return LLMStatusResponse(
         provider=metadata.provider,
         model=metadata.model,
-        model_version=metadata.model_version,
-        base_url=metadata.base_url,
-        transport=metadata.transport,
-        # The provider object exists, so configuration resolved. A configuration
-        # failure surfaces at startup instead, where it is a loud error rather
-        # than a quiet false here.
+        model_version=exposed_model_version,
+        base_url=exposed_base_url,
+        transport="redacted" if settings.demo_mode else metadata.transport,
         configured=True,
         available=health.available,
         model_available=health.model_available,
-        detail=health.detail,
-        error_code=health.error_code,
+        detail=exposed_detail,
+        error_code=exposed_error_code,
         health_check_duration_seconds=round(health.duration_seconds, 4),
         capabilities=_capabilities(metadata),
         timeouts=TimeoutConfigResponse(
@@ -102,7 +120,7 @@ async def llm_status(service: LLMServiceDep, settings: SettingsDep) -> LLMStatus
         retry_max_attempts=settings.llm_retry_max_attempts,
         max_prompt_characters=settings.llm_max_prompt_characters,
         max_output_tokens=settings.llm_max_output_tokens,
-        diagnostics_enabled=settings.llm_diagnostics_active,
+        diagnostics_enabled=False if settings.demo_mode else settings.llm_diagnostics_active,
     )
 
 

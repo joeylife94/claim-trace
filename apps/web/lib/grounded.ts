@@ -25,6 +25,24 @@ export type InsufficientReason =
   | "conflicting_evidence"
   | "question_outside_available_documents";
 
+export type AnswerStatus =
+  | "verified"
+  | "partially_verified"
+  | "insufficient_evidence"
+  | "evidence_only_fallback";
+
+export type FallbackReason =
+  | "cross_document_attribution_conflict"
+  | "numeric_or_operator_mismatch"
+  | "role_attribution_conflict"
+  | "question_echo_detected"
+  | "refusal_state_contradiction";
+
+export type PartialReason =
+  | "missing_requested_numeric_detail"
+  | "incomplete_multi_document_coverage"
+  | "partial_evidence_with_limitation";
+
 /** One canonical span, with the text the server read at those exact offsets. */
 export type GroundedSourceSpan = {
   locator: SourceLocator;
@@ -101,6 +119,10 @@ export type GroundedAnswer = {
   /** True is a normal result, not an error. */
   insufficient_evidence: boolean;
   insufficient_reason: InsufficientReason | null;
+  answer_status?: AnswerStatus;
+  partial_reasons?: PartialReason[];
+  fallback_reason?: FallbackReason | null;
+  fallback_evidence?: GroundedEvidence[];
   retrieval: GroundedRetrieval;
   /** Null when retrieval returned nothing and no provider was contacted. */
   generation: GroundedGenerationMetadata | null;
@@ -243,6 +265,62 @@ export function insufficientExplanationKo(
     case "evidence_not_specific_enough":
     default:
       return `검색된 청구항 ${retrieval.included_evidence_count}건을 검토했으나 질문에 직접 답할 구체적 근거가 확인되지 않아 추측 대신 답변을 보류했습니다.`;
+  }
+}
+
+export function resolveAnswerStatus(answer: GroundedAnswer): AnswerStatus {
+  if (answer.answer_status) {
+    return answer.answer_status;
+  }
+  if (answer.insufficient_evidence && answer.statements.length === 0) {
+    return "insufficient_evidence";
+  }
+  if (answer.insufficient_evidence && answer.statements.length > 0) {
+    return "partially_verified";
+  }
+  return "verified";
+}
+
+/** Shared status-line builder used by both SSR grounded/page.tsx and GroundedAnswerPanel. */
+export function buildAnswerStatusMessage(answer: GroundedAnswer): string {
+  const answerStatus = resolveAnswerStatus(answer);
+  if (answerStatus === "insufficient_evidence") {
+    return "문서 근거 부족으로 답변을 보류했습니다.";
+  }
+  if (answerStatus === "evidence_only_fallback") {
+    return `생성 답변 검증을 통과하지 못해 자동 요약을 보류하고 검색된 원문 근거 ${answer.fallback_evidence?.length ?? 0}건을 직접 표시했습니다.`;
+  }
+  if (answerStatus === "partially_verified") {
+    return `부분 검증 답변: 문장 ${answer.statements.length}건, 원문 근거 ${answer.evidence.length}건을 연결했습니다. 누락 가능 항목은 원문에서 직접 확인하세요.`;
+  }
+  return `인용 위치 연결 완료: 문장 ${answer.statements.length}건, 원문 근거 청구항 ${answer.evidence.length}건을 연결했습니다.`;
+}
+
+export function fallbackReasonLabelKo(reason: FallbackReason | null | undefined): string {
+  switch (reason) {
+    case "cross_document_attribution_conflict":
+      return "문서 간 조건 귀속 충돌 감지";
+    case "numeric_or_operator_mismatch":
+      return "수치·비교 조건 불일치 감지";
+    case "role_attribution_conflict":
+      return "구성요소 동작 주체 충돌 감지";
+    case "question_echo_detected":
+      return "질문 반복 응답 차단";
+    case "refusal_state_contradiction":
+      return "보류·결론 상태 충돌 차단";
+    default:
+      return "생성 답변 검증 실패 — 원문 직접 확인";
+  }
+}
+
+export function partialReasonLabelKo(reason: PartialReason): string {
+  switch (reason) {
+    case "missing_requested_numeric_detail":
+      return "질문에서 요구한 기준 수치 또는 경계 조건 일부가 요약에서 생략되었을 수 있습니다. 인용 원문을 함께 확인하세요.";
+    case "incomplete_multi_document_coverage":
+      return "복수 문서 비교 질문에서 일부 문서만 요약되었습니다. 아래 추가 검색된 원문 근거를 함께 대조해 주세요.";
+    case "partial_evidence_with_limitation":
+      return "검색된 청구항에서 확인된 일부 내용만 반영되었습니다. 제한 사유와 원문을 함께 확인하세요.";
   }
 }
 

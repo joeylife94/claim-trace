@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from claimtrace_api.db.models import ClaimType
 from claimtrace_api.grounding.draft import InsufficientReason
+from claimtrace_api.grounding.integrity import AnswerStatus, FallbackReason, PartialReason
 from claimtrace_api.retrieval.base import RetrievalMode
 from claimtrace_api.schemas.llm import GenerationMetadataResponse
 from claimtrace_api.schemas.locators import SourceLocator
@@ -140,6 +141,16 @@ class GroundedAnswerResponse(BaseModel):
     #: questions, and the one a system like this must be willing to give.
     insufficient_evidence: bool
     insufficient_reason: InsufficientReason | None = None
+
+    #: Explicit semantic answer state separating verified answers, partial
+    #: answers, evidence-insufficient refusals, and evidence-only fallback.
+    answer_status: AnswerStatus = AnswerStatus.VERIFIED
+    partial_reasons: list[PartialReason] = Field(default_factory=list)
+    fallback_reason: FallbackReason | None = None
+    #: Authorized retrieved claims surfaced directly for human verification
+    #: when generated prose was withheld (evidence_only_fallback) or when a
+    #: multi-document comparison omitted a retrieved document.
+    fallback_evidence: list[GroundedEvidenceResponse] = Field(default_factory=list)
 
     retrieval: GroundedRetrievalResponse
     #: ``None`` when no provider was contacted, which happens when retrieval

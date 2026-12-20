@@ -16,13 +16,17 @@ import {
 import {
   GROUNDED_TOP_K_CHOICES,
   MAX_QUESTION_LENGTH,
+  buildAnswerStatusMessage,
   evidenceSummary,
   evidenceSummaryKo,
+  fallbackReasonLabelKo,
   findEvidence,
   insufficientExplanationKo,
   insufficientReasonLabel,
   insufficientReasonLabelKo,
   localizeGroundedWarningKo,
+  partialReasonLabelKo,
+  resolveAnswerStatus,
   type GroundedAnswer,
   type GroundedEvidence,
   type GroundedStatement,
@@ -37,8 +41,11 @@ import {
 } from "@/lib/search";
 
 function firstSelectionFromAnswer(answer: GroundedAnswer | null): SourceSelection | null {
-  if (!answer || answer.evidence.length === 0) return null;
-  const first = answer.evidence[0];
+  if (!answer) return null;
+  const pool =
+    answer.evidence.length > 0 ? answer.evidence : (answer.fallback_evidence ?? []);
+  if (pool.length === 0) return null;
+  const first = pool[0];
   const span = first.source_spans[0];
   if (!span) return null;
   return {
@@ -180,9 +187,7 @@ export function GroundedAnswerPanel({
     }
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
+  async function submitQuestion() {
     const trimmed = questionInput.trim();
     const echo = {
       question: questionInput,
@@ -254,9 +259,7 @@ export function GroundedAnswerPanel({
         return;
       }
 
-      const message = answer.insufficient_evidence
-        ? "문서 근거 부족으로 답변을 보류했습니다."
-        : `인용 위치 연결 완료: 문장 ${answer.statements.length}건, 원문 근거 청구항 ${answer.evidence.length}건을 연결했습니다.`;
+      const message = buildAnswerStatusMessage(answer);
 
       setState({ status: "answered", message, answer, ...echo });
     } catch (err: unknown) {
@@ -280,6 +283,11 @@ export function GroundedAnswerPanel({
         }
       }
     }
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void submitQuestion();
   }
 
   return (
@@ -412,19 +420,30 @@ export function GroundedAnswerPanel({
           </form>
 
           {state.status !== "idle" && (
-            <p
+            <div
               className="notice"
               data-tone={
                 state.status === "error"
                   ? "error"
-                  : state.answer?.insufficient_evidence
+                  : state.answer && resolveAnswerStatus(state.answer) !== "verified"
                     ? "warn"
                     : "success"
               }
               role="status"
             >
-              {state.message}
-            </p>
+              <p style={{ margin: 0 }}>{state.message}</p>
+              {state.status === "error" && questionInput.trim().length > 0 && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  style={{ marginTop: "0.5rem" }}
+                  disabled={isPending}
+                  onClick={() => void submitQuestion()}
+                >
+                  {isPending ? "재시도 중..." : "같은 질문 다시 시도"}
+                </button>
+              )}
+            </div>
           )}
         </section>
 
@@ -470,10 +489,40 @@ function AnswerPanels({
   onSelectEvidence: (evidence: GroundedEvidence, spanIndex?: number) => void;
 }) {
   const sourceBadge = generationSourceBadge(answer);
+  const answerStatus = resolveAnswerStatus(answer);
+  const fallbackEvidence = answer.fallback_evidence ?? [];
+  const partialReasons = answer.partial_reasons ?? [];
+
+  const statusBadge =
+    answerStatus === "insufficient_evidence"
+      ? {
+          tone: "warn" as const,
+          label: demoMode
+            ? insufficientReasonLabelKo(answer.insufficient_reason)
+            : insufficientReasonLabel(answer.insufficient_reason),
+        }
+      : answerStatus === "evidence_only_fallback"
+        ? {
+            tone: "warn" as const,
+            label: demoMode
+              ? fallbackReasonLabelKo(answer.fallback_reason)
+              : "Evidence-only fallback",
+          }
+        : answerStatus === "partially_verified"
+          ? {
+              tone: "warn" as const,
+              label: demoMode
+                ? "부분 검증 답변 · 원문 대조 필수"
+                : "Partially verified",
+            }
+          : {
+              tone: "ok" as const,
+              label: demoMode ? "인용 위치 연결 완료 · 원문 직접 확인 권장" : "Citations resolved",
+            };
 
   return (
     <>
-      <section className="panel" aria-labelledby="answer-heading">
+      <section className="panel" aria-labelledby="answer-heading" data-answer-status={answerStatus}>
         <div className="panel-header">
           <h2 id="answer-heading">{demoMode ? "답변 및 근거 연결 결과" : "Answer"}</h2>
           <div className="badge-row">
@@ -482,21 +531,13 @@ function AnswerPanels({
                 {sourceBadge.label}
               </span>
             )}
-            {answer.insufficient_evidence ? (
-              <span className="badge" data-tone="warn">
-                {demoMode
-                  ? insufficientReasonLabelKo(answer.insufficient_reason)
-                  : insufficientReasonLabel(answer.insufficient_reason)}
-              </span>
-            ) : (
-              <span className="badge" data-tone="ok">
-                {demoMode ? "인용 위치 연결 완료 · 원문 직접 확인 권장" : "Citations resolved"}
-              </span>
-            )}
+            <span className="badge" data-tone={statusBadge.tone}>
+              {statusBadge.label}
+            </span>
           </div>
         </div>
 
-        {answer.insufficient_evidence && (
+        {answerStatus === "insufficient_evidence" && (
           <div className="hallucination-guard-box" role="region" aria-label="근거 부족 보류 안내">
             <p className="hallucination-guard-title">
               {demoMode
@@ -518,31 +559,78 @@ function AnswerPanels({
           </div>
         )}
 
-        {answer.statements.length > 0 ? (
-          <>
-            <ol className="grounded-statements">
-              {answer.statements.map((statement, index) => (
-                <StatementItem
-                  key={`${index}-${statement.evidence_ids.join(",")}`}
-                  statement={statement}
-                  evidence={answer.evidence}
-                  selection={selection}
-                  onSelectEvidence={onSelectEvidence}
-                />
-              ))}
-            </ol>
-            {demoMode && (
-              <p className="meta" style={{ marginTop: "0.75rem" }}>
-                ※ <code>EV-xxx</code>는 이번 질의에만 부여되는 임시 번호입니다. 동료와 공유할 때는
-                함께 표시된 <strong>문서명 · 청구항 번호 · 페이지 구간</strong>을 기준으로 참조하세요.
+        {answerStatus === "evidence_only_fallback" && (
+          <div
+            className="hallucination-guard-box"
+            role="region"
+            aria-label="생성 답변 검증 실패 및 원문 직접 확인 안내"
+          >
+            <p className="hallucination-guard-title">
+              {demoMode
+                ? "생성 답변 검증 보류 — 검색된 원문 근거를 직접 확인하세요"
+                : "Generated answer withheld — review retrieved evidence directly"}
+            </p>
+            <p className="grounded-limitation">{answer.answer}</p>
+            <p className="meta" style={{ marginTop: "0.4rem" }}>
+              차단 사유: <code>{answer.fallback_reason ?? "validation_failed"}</code> · 잘못된
+              문서 조건 혼동이나 질문 반복을 정상 답변으로 표시하지 않기 위해 자동 요약을 생략하고,
+              아래 검색된 원문 청구항을 문서별로 구분해 제공합니다.
+            </p>
+          </div>
+        )}
+
+        {answerStatus === "partially_verified" && (
+          <div
+            className="hallucination-guard-box"
+            role="region"
+            aria-label="부분 검증 답변 안내"
+          >
+            <p className="hallucination-guard-title">
+              {demoMode
+                ? "부분 검증 답변 — 질문의 일부 항목이 요약에서 생략되었을 수 있습니다"
+                : "Partial answer — check cited claims for omitted details"}
+            </p>
+            {answer.insufficient_evidence && (
+              <p className="grounded-limitation">
+                {demoMode
+                  ? insufficientExplanationKo(answer.insufficient_reason, answer.retrieval)
+                  : limitationSentence(answer)}
               </p>
             )}
-          </>
-        ) : (
-          !answer.insufficient_evidence && (
-            <p className="meta">인용 근거에 연결된 문장이 반환되지 않았습니다.</p>
-          )
+            {partialReasons.length > 0 && (
+              <ul className="grounded-warnings" style={{ marginTop: "0.35rem" }}>
+                {partialReasons.map((reason) => (
+                  <li key={reason}>{partialReasonLabelKo(reason)}</li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
+
+        {(answerStatus === "verified" || answerStatus === "partially_verified") &&
+          (answer.statements.length > 0 ? (
+            <>
+              <ol className="grounded-statements">
+                {answer.statements.map((statement, index) => (
+                  <StatementItem
+                    key={`${index}-${statement.evidence_ids.join(",")}`}
+                    statement={statement}
+                    evidence={answer.evidence}
+                    selection={selection}
+                    onSelectEvidence={onSelectEvidence}
+                  />
+                ))}
+              </ol>
+              {demoMode && (
+                <p className="meta" style={{ marginTop: "0.75rem" }}>
+                  ※ <code>EV-xxx</code>는 이번 질의에만 부여되는 임시 번호입니다. 동료와 공유할 때는
+                  함께 표시된 <strong>문서명 · 청구항 번호 · 페이지 구간</strong>을 기준으로 참조하세요.
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="meta">인용 근거에 연결된 문장이 반환되지 않았습니다.</p>
+          ))}
 
         {answer.warnings.length > 0 && (
           <ul className="grounded-warnings">
@@ -555,7 +643,7 @@ function AnswerPanels({
         <RunSummary answer={answer} demoMode={demoMode} />
       </section>
 
-      {answer.evidence.length > 0 && (
+      {answer.evidence.length > 0 && answerStatus !== "insufficient_evidence" && (
         <section className="panel" aria-labelledby="evidence-heading">
           <div className="panel-header">
             <h2 id="evidence-heading">
@@ -579,7 +667,83 @@ function AnswerPanels({
           </ol>
         </section>
       )}
+
+      {fallbackEvidence.length > 0 && (
+        <FallbackEvidencePanel
+          items={fallbackEvidence}
+          isPrimaryFallback={answerStatus === "evidence_only_fallback"}
+          demoMode={demoMode}
+          selection={selection}
+          onSelectEvidence={onSelectEvidence}
+        />
+      )}
     </>
+  );
+}
+
+function FallbackEvidencePanel({
+  items,
+  isPrimaryFallback,
+  demoMode,
+  selection,
+  onSelectEvidence,
+}: {
+  items: GroundedEvidence[];
+  isPrimaryFallback: boolean;
+  demoMode: boolean;
+  selection: SourceSelection | null;
+  onSelectEvidence: (evidence: GroundedEvidence, spanIndex?: number) => void;
+}) {
+  const grouped = new Map<string, { documentName: string; entries: GroundedEvidence[] }>();
+  for (const item of items) {
+    const existing = grouped.get(item.document_id);
+    if (existing) {
+      existing.entries.push(item);
+    } else {
+      grouped.set(item.document_id, { documentName: item.document_name, entries: [item] });
+    }
+  }
+
+  return (
+    <section
+      className="panel"
+      aria-labelledby="fallback-evidence-heading"
+      data-fallback-evidence="true"
+    >
+      <div className="panel-header">
+        <h2 id="fallback-evidence-heading">
+          {isPrimaryFallback
+            ? demoMode
+              ? "문서별 검색 원문 근거 (직접 확인용)"
+              : "Retrieved source evidence by document"
+            : demoMode
+              ? "추가 검색된 문서 원문 근거 (비교 확인용)"
+              : "Additional retrieved document evidence"}
+        </h2>
+        <span className="status-value">
+          {grouped.size}개 문서 · {items.length}개 청구항
+        </span>
+      </div>
+      <p className="meta" style={{ marginBottom: "0.75rem" }}>
+        AI 생성 문장이 아니라 실제 DB에 저장된 원문 청구항입니다. 각 원문 보기 버튼을 누르면
+        우측 뷰어에서 해당 페이지와 문자 구간이 즉시 강조됩니다.
+      </p>
+      {Array.from(grouped.entries()).map(([docId, group]) => (
+        <div key={docId} style={{ marginBottom: "1rem" }}>
+          <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.5rem" }}>{group.documentName}</h3>
+          <ol className="claim-list">
+            {group.entries.map((evidence) => (
+              <EvidenceItem
+                key={`${docId}-${evidence.evidence_id}`}
+                evidence={evidence}
+                selection={selection}
+                onSelectEvidence={onSelectEvidence}
+              />
+            ))}
+          </ol>
+        </div>
+      ))}
+    </section>
   );
 }
 

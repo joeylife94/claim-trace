@@ -150,6 +150,45 @@ def test_client_ip_extracts_rightmost_untrusted_hop_and_ignores_public_spoofing(
         )
         == "198.51.100.7"
     )
+    # Tailnet client (100.64.0.0/10) behind Docker bridge is NOT trusted as a proxy
+    # by default, so spoofed leading public IPs cannot hijack the client bucket key.
+    assert (
+        client_ip_from_request(
+            _req("172.19.0.3", {"x-forwarded-for": "203.0.113.44, 100.64.0.10"})  # type: ignore[arg-type]
+        )
+        == "100.64.0.10"
+    )
+    # Malformed / non-IP rightmost hop is never accepted as a bucket key.
+    assert (
+        client_ip_from_request(
+            _req("172.19.0.3", {"x-forwarded-for": "203.0.113.44, arbitrary-fixture"})  # type: ignore[arg-type]
+        )
+        == "172.19.0.3"
+    )
+    assert (
+        client_ip_from_request(
+            _req("172.19.0.3", {"x-real-ip": "arbitrary-fixture"})  # type: ignore[arg-type]
+        )
+        == "172.19.0.3"
+    )
+    # Custom trusted_proxy_cidrs restricts trust strictly to configured CIDRs.
+    assert (
+        client_ip_from_request(
+            _req("172.19.0.3", {"x-forwarded-for": "198.51.100.10"}),  # type: ignore[arg-type]
+            trusted_proxy_cidrs=["127.0.0.1/32"],
+        )
+        == "172.19.0.3"
+    )
+
+
+def test_demo_mode_redacts_internal_llm_base_url(storage_root: Path) -> None:
+    app = create_app(_demo_settings(storage_root, demo_mode=True))
+    with TestClient(app) as client:
+        response = client.get("/api/v1/llm/status")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["base_url"] is None
+    assert body["diagnostics_enabled"] is False
 
 
 def test_demo_mode_rate_limits_inference_and_search_routes(storage_root: Path) -> None:

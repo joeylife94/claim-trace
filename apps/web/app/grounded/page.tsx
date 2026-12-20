@@ -5,7 +5,7 @@ import { PocCtaCard } from "@/components/PocCtaCard";
 import { INITIAL_GROUNDED_STATE, type GroundedAnswerState } from "@/lib/action-state";
 import { IS_DEMO_MODE, loadDemoPresets } from "@/lib/demo";
 import { getDocumentPages, listDocuments, type DocumentPage } from "@/lib/documents";
-import { askGrounded } from "@/lib/grounded";
+import { askGrounded, buildAnswerStatusMessage } from "@/lib/grounded";
 
 export const dynamic = "force-dynamic";
 
@@ -63,9 +63,7 @@ export default async function GroundedPage({
       const { answer } = outcome;
       initialState = {
         status: "answered",
-        message: answer.insufficient_evidence
-          ? "문서 근거 부족으로 답변을 보류했습니다."
-          : `인용 위치 연결 완료: 문장 ${answer.statements.length}건, 원문 근거 청구항 ${answer.evidence.length}건을 연결했습니다.`,
+        message: buildAnswerStatusMessage(answer),
         answer,
         question: matchedPreset.query,
         mode: "hybrid",
@@ -75,7 +73,11 @@ export default async function GroundedPage({
 
       // Preload cited document pages on SSR so the source inspector opens with
       // the exact highlighted text at t=0ms without waiting on a client fetch.
-      const citedDocIds = Array.from(new Set(answer.evidence.map((ev) => ev.document_id)));
+      const citedDocIds = Array.from(
+        new Set(
+          [...answer.evidence, ...(answer.fallback_evidence ?? [])].map((ev) => ev.document_id),
+        ),
+      );
       const loaded = await Promise.all(
         citedDocIds.map(async (docId) => ({
           docId,
