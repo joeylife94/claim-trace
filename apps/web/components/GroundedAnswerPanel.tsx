@@ -660,6 +660,7 @@ function AnswerPanels({
               <EvidenceItem
                 key={evidence.evidence_id}
                 evidence={evidence}
+                demoMode={demoMode}
                 selection={selection}
                 onSelectEvidence={onSelectEvidence}
               />
@@ -736,6 +737,7 @@ function FallbackEvidencePanel({
               <EvidenceItem
                 key={`${docId}-${evidence.evidence_id}`}
                 evidence={evidence}
+                demoMode={demoMode}
                 selection={selection}
                 onSelectEvidence={onSelectEvidence}
               />
@@ -805,10 +807,12 @@ function StatementItem({
 
 function EvidenceItem({
   evidence,
+  demoMode,
   selection,
   onSelectEvidence,
 }: {
   evidence: GroundedEvidence;
+  demoMode: boolean;
   selection: SourceSelection | null;
   onSelectEvidence: (evidence: GroundedEvidence, spanIndex?: number) => void;
 }) {
@@ -875,7 +879,16 @@ function EvidenceItem({
           );
         })}
         {evidence.source_spans[0] && (
-          <Link href={spanHref(evidence.source_spans[0].locator)}>문서 상세로 이동 →</Link>
+          <Link
+            href={spanHref(evidence.source_spans[0].locator)}
+            title={
+              demoMode
+                ? "문서 상세에서 이 원문 구간 열기"
+                : "Open this span in the document's page text"
+            }
+          >
+            {demoMode ? "문서 상세로 이동 →" : "Open source span →"}
+          </Link>
         )}
         {evidence.crosses_pages && <span className="meta">페이지 경계 걸침</span>}
       </div>
