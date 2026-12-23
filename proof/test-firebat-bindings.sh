@@ -126,5 +126,37 @@ expect_failure "N6 NEXT_PUBLIC_API_BASE_URL port mismatch rejected" '\[FAIL\] NE
 expect_failure "N8 oversized API_PORT rejected" "API_PORT $port_msg" \
   clean env API_PORT=18446744073709551617 bash proof/firebat-start.sh --check
 
+# N9: the production project name is refused as the Proof project.
+expect_failure "N9 production project name rejected" "must not be 'claimtrace'" \
+  clean env PROOF_CLAIMTRACE_COMPOSE_PROJECT=claimtrace bash proof/firebat-start.sh --check
+
+# P4: a full start only ever addresses the claimtrace-proof project and never
+# stops anything. A stub `docker` renders configs for real, records every other
+# call and reports a running container for any `ps`, so no daemon is contacted.
+mkdir "$scratch/bin"
+cat >"$scratch/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+for arg in "$@"; do
+  if [[ "$arg" == "config" ]]; then exec "$REAL_DOCKER" "$@"; fi
+done
+echo "$*" >>"$DOCKER_CALLS"
+for arg in "$@"; do
+  if [[ "$arg" == "ps" ]]; then echo running-container; fi
+done
+STUB
+chmod +x "$scratch/bin/docker"
+real_docker="$(command -v docker)"
+: >"$scratch/calls.log"
+if clean env REAL_DOCKER="$real_docker" DOCKER_CALLS="$scratch/calls.log" PATH="$scratch/bin:$PATH" \
+     bash proof/firebat-start.sh >"$scratch/out.log" 2>&1 \
+   && grep -q ' up ' "$scratch/calls.log" \
+   && ! grep -qv '^compose -p claimtrace-proof ' "$scratch/calls.log" \
+   && ! grep -Eq ' (down|stop|kill|rm)( |$)' "$scratch/calls.log"; then
+  ok "P4 full start touches only claimtrace-proof and stops nothing"
+else
+  bad "P4 full start touched another project or stopped containers"
+  sed 's/^/    /' "$scratch/out.log" "$scratch/calls.log"
+fi
+
 echo "$pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]

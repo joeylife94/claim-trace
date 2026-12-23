@@ -25,6 +25,8 @@ Override the local model when needed:
 PROOF_CLAIMTRACE_OLLAMA_MODEL=qwen2.5:1.5b bash proof/firebat-start.sh
 ```
 
+The script only touches the `claimtrace-proof` Compose project. `claimtrace` is the production project on Firebat, so it is never stopped and is refused as `PROOF_CLAIMTRACE_COMPOSE_PROJECT`. If a Proof port is already in use, the start fails and the owner of that port has to be dealt with by hand.
+
 ## Seed
 
 After migrations and API health pass:

@@ -10,7 +10,13 @@ set -euo pipefail
 
 MODEL="${PROOF_CLAIMTRACE_OLLAMA_MODEL:-qwen2.5:1.5b}"
 COMPOSE_PROJECT="${PROOF_CLAIMTRACE_COMPOSE_PROJECT:-claimtrace-proof}"
-LEGACY_PROJECT="${PROOF_CLAIMTRACE_LEGACY_PROJECT:-claimtrace}"
+
+# "claimtrace" is the live production project on Firebat. This script must only
+# ever create, change or stop containers of its own Proof project.
+if [[ "$COMPOSE_PROJECT" == "claimtrace" ]]; then
+  echo "[FAIL] PROOF_CLAIMTRACE_COMPOSE_PROJECT must not be 'claimtrace': that is the production project" >&2
+  exit 1
+fi
 
 # `--check` renders and verifies the host-publication contract, then exits
 # without touching any container.
@@ -88,14 +94,6 @@ fi
 if [[ "$CHECK_ONLY" == "1" ]]; then
   echo "[PROOF] --check: binding contract verified; no containers were touched"
   exit 0
-fi
-
-# Earlier Proof iterations used the repository's default Compose project name.
-# Stop those containers only to release the dedicated Proof ports. Volumes are
-# deliberately preserved, so this does not destroy the old state.
-if docker compose -p "$LEGACY_PROJECT" ps -q 2>/dev/null | grep -q .; then
-  echo "[PROOF] Stopping legacy ClaimTrace containers to release Proof ports (volumes preserved)"
-  docker compose -p "$LEGACY_PROJECT" --profile llm down --remove-orphans
 fi
 
 # Start the stateful services first. The isolated Proof project begins with a
