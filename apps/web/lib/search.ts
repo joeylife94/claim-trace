@@ -156,12 +156,19 @@ export async function indexClaims(documentId: string): Promise<IndexOutcome> {
 }
 
 /** Run a claim search. */
-export async function searchClaims(request: ClaimSearchRequest): Promise<SearchOutcome> {
+export async function searchClaims(
+  request: ClaimSearchRequest,
+  forwardedHeaders: Record<string, string> = {},
+): Promise<SearchOutcome> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}/api/v1/search/claims`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        ...forwardedHeaders,
+      },
       body: JSON.stringify(request),
       cache: "no-store",
     });

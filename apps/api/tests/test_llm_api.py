@@ -8,6 +8,8 @@ serialisation all run for real. No test here needs a model server.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 from fastapi import FastAPI
@@ -32,21 +34,23 @@ STRUCTURED_URL = "/api/v1/llm/diagnostics/structured"
 def build_client(
     provider: FakeLLMProvider | None = None, **overrides: object
 ) -> Iterator[TestClient]:
-    values: dict[str, object] = {
-        "environment": "development",
-        "database_url": "postgresql+psycopg://unused:unused@localhost:5432/unused",
-        "llm_provider": "fake",
-        "embedding_provider": "fake",
-    }
-    values.update(overrides)
-    settings = Settings(**values)  # type: ignore[arg-type]
-    app: FastAPI = create_app(settings)
-    app.dependency_overrides[get_postgres_ready] = lambda: True
-    if provider is not None:
-        app.dependency_overrides[get_llm_provider] = lambda: provider
-    with TestClient(app) as client:
-        yield client
-    app.dependency_overrides.clear()
+    with TemporaryDirectory() as tmp_dir:
+        values: dict[str, object] = {
+            "environment": "development",
+            "database_url": "postgresql+psycopg://unused:unused@localhost:5432/unused",
+            "storage_root": Path(tmp_dir) / "uploads",
+            "llm_provider": "fake",
+            "embedding_provider": "fake",
+        }
+        values.update(overrides)
+        settings = Settings(**values)  # type: ignore[arg-type]
+        app: FastAPI = create_app(settings)
+        app.dependency_overrides[get_postgres_ready] = lambda: True
+        if provider is not None:
+            app.dependency_overrides[get_llm_provider] = lambda: provider
+        with TestClient(app) as client:
+            yield client
+        app.dependency_overrides.clear()
 
 
 @pytest.fixture

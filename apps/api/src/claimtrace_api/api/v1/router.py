@@ -10,6 +10,7 @@ from claimtrace_api.api.v1 import (
     claim_elements,
     claims,
     comparison,
+    demo,
     descriptions,
     documents,
     grounded,
@@ -20,6 +21,7 @@ from claimtrace_api.api.v1 import (
 
 api_router = APIRouter()
 api_router.include_router(system.router)
+api_router.include_router(demo.router)
 api_router.include_router(documents.router)
 api_router.include_router(cases.router)
 api_router.include_router(claims.router)

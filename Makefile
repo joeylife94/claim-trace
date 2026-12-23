@@ -16,7 +16,7 @@ GATE_RESULTS_DIR := evals/tmp/regression
         migrate migration revision psql shell-api \
         test test-docker test-unit verify-v1-02 verify-deterministic-regression lint format fmt-check \
         web-install web-lint web-typecheck check clean \
-        eval eval-fake
+        eval eval-fake seed-demo seed-demo-host
 
 ## --- Meta -------------------------------------------------------------------
 
@@ -145,7 +145,7 @@ web-typecheck: ## Type-check the web app (tsc)
 
 check: lint fmt-check test web-lint web-typecheck ## Run lint, format check, host tests, web lint and typecheck
 
-## --- Evaluation -------------------------------------------------------------
+## --- Evaluation & demo seeding ----------------------------------------------
 # The two targets below run the retrieval evaluation only. The grounded
 # evaluation has no target of its own; run it with
 #   docker compose run --rm api python -m evals.grounded_run
@@ -158,6 +158,12 @@ eval: ## Run the retrieval evaluation with the configured embedding model
 
 eval-fake: ## Same, with the deterministic provider (no model download)
 	$(COMPOSE) run --rm api python -m evals.run --provider fake
+
+seed-demo: ## Idempotently seed demo patents inside the api container (ingest -> parse -> index)
+	$(COMPOSE) run --rm api python /app/scripts/seed_demo.py
+
+seed-demo-host: ## Idempotently seed demo patents from the host virtualenv
+	cd $(API_DIR) && uv run python ../../scripts/seed_demo.py
 
 ## --- Housekeeping -----------------------------------------------------------
 

@@ -9,8 +9,10 @@ from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from claimtrace_api.core.config import Settings
+from claimtrace_api.core.errors import AppError, ErrorCode
 from claimtrace_api.db.health import check_postgres
 from claimtrace_api.db.session import session_scope
+from claimtrace_api.demo.rate_limit import SlidingWindowRateLimiter, client_ip_from_request
 from claimtrace_api.indexing.embeddings.base import EmbeddingProvider
 from claimtrace_api.llm.base import LLMProvider
 from claimtrace_api.parsing.base import DocumentParser
@@ -180,3 +182,34 @@ def get_grounded_generation_service(
 GroundedGenerationServiceDep = Annotated[
     GroundedGenerationService, Depends(get_grounded_generation_service)
 ]
+
+
+#: Client-safe explanation returned on 403 when DEMO_MODE=true blocks a write.
+DEMO_READ_ONLY_MESSAGE = (
+    "라이브 데모 모드에서는 사전 탑재된 특허 문서만 열람·분석할 수 있습니다. "
+    "자체 문서를 활용한 테스트는 비공개 온프레미스 PoC로 제공됩니다."
+)
+
+
+def require_writable_mode(settings: SettingsDep) -> None:
+    """Block mutating endpoints when the service runs in read-only demo mode."""
+    if settings.demo_mode:
+        raise AppError(ErrorCode.DEMO_MODE_READ_ONLY, DEMO_READ_ONLY_MESSAGE)
+
+
+def enforce_demo_rate_limit(request: Request, settings: SettingsDep) -> None:
+    """Enforce per-IP sliding-window throttling when DEMO_MODE=true."""
+    if not settings.demo_mode:
+        return
+    limiter: SlidingWindowRateLimiter | None = getattr(request.app.state, "demo_rate_limiter", None)
+    if limiter is None:
+        return
+    client_ip = client_ip_from_request(request, trusted_proxy_cidrs=settings.trusted_proxy_cidrs)
+    if not limiter.allow(client_ip):
+        raise AppError(
+            ErrorCode.RATE_LIMIT_EXCEEDED,
+            (
+                "요청 빈도 제한을 초과했습니다. 잠시 후 다시 시도하거나 "
+                "비공개 온프레미스 PoC 문의를 이용해 주세요."
+            ),
+        )

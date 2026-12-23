@@ -221,6 +221,9 @@ class Settings(BaseSettings):
     # that ignores an explicit list of the only legal ids twice is not going to
     # be talked round on the third pass, and the caller is waiting.
     grounded_repair_max_attempts: int = 1
+    # Bounds concurrent live LLM generations per worker so single-slot CPU
+    # Ollama hosts queue cleanly rather than dropping connections under load.
+    grounded_max_concurrent_generations: int = Field(default=2, ge=1, le=16)
 
     # Grounded answering is product surface rather than diagnostics, so it is on
     # by default in every environment. The switch exists for a deployment that
@@ -229,10 +232,35 @@ class Settings(BaseSettings):
     # that for itself.
     grounded_generation_enabled: bool = True
 
+    # --- Commercial read-only demo sandbox (V1-DEMO) ------------------------
+    # When true, mutating endpoints (upload, re-parse, re-index, diagnostic raw
+    # generation) return 403, inference endpoints enforce an IP sliding-window
+    # rate limit, and the 3 documented demo presets resolve through a
+    # deterministic grounded draft that still runs live DB citation validation.
+    # When false (default), the application behaves identically to the standard
+    # on-premise pilot.
+    demo_mode: bool = False
+    demo_rate_limit_max_requests: int = Field(default=30, ge=1)
+    demo_rate_limit_window_seconds: int = Field(default=60, ge=1)
+    # Optional comma-separated UUID allowlist for DEMO_MODE=true when custom
+    # KIPRIS PDFs replace the built-in synthetic demo patents. When empty,
+    # DEMO_MODE=true restricts access strictly to the built-in demo patents
+    # verified by SHA-256 (fail-closed).
+    demo_allowed_document_ids: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    # Explicit trusted reverse proxy CIDRs allowed to supply X-Forwarded-For /
+    # X-Real-IP headers for rate-limit client identification. Excludes Tailnet
+    # client CGNAT (100.64.0.0/10) by default so Tailnet callers cannot spoof
+    # leading forwarded headers.
+    trusted_proxy_cidrs: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["127.0.0.1/32", "::1/128", "172.16.0.0/12"]
+    )
+
     @field_validator(
         "cors_allow_origins",
         "upload_allowed_content_types",
         "upload_allowed_extensions",
+        "demo_allowed_document_ids",
+        "trusted_proxy_cidrs",
         mode="before",
     )
     @classmethod

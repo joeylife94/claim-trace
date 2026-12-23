@@ -14,11 +14,18 @@ access logs, proxy logs, and browser history by default.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from http import HTTPStatus
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from claimtrace_api.api.deps import GroundedGenerationServiceDep, SettingsDep
+from claimtrace_api.api.deps import (
+    GroundedGenerationServiceDep,
+    SessionDep,
+    SettingsDep,
+    enforce_demo_rate_limit,
+)
+from claimtrace_api.demo.scope import scope_demo_document_ids
 from claimtrace_api.schemas.errors import ApiErrorResponse
 from claimtrace_api.schemas.grounded import (
     GroundedAnswerRequest,
@@ -30,7 +37,7 @@ from claimtrace_api.schemas.grounded import (
 )
 from claimtrace_api.schemas.llm import GenerationMetadataResponse, TokenUsageResponse
 from claimtrace_api.schemas.retrieval import RetrievalProfileResponse
-from claimtrace_api.services.grounded_generation import GroundedAnswer
+from claimtrace_api.services.grounded_generation import GroundedAnswer, GroundedEvidence
 
 router = APIRouter(prefix="/grounded", tags=["grounded"])
 
@@ -56,26 +63,57 @@ router = APIRouter(prefix="/grounded", tags=["grounded"])
         "reaches no legal conclusion of any kind."
     ),
     responses={
+        HTTPStatus.TOO_MANY_REQUESTS: {"model": ApiErrorResponse},
         HTTPStatus.UNPROCESSABLE_ENTITY: {"model": ApiErrorResponse},
         HTTPStatus.SERVICE_UNAVAILABLE: {"model": ApiErrorResponse},
         HTTPStatus.GATEWAY_TIMEOUT: {"model": ApiErrorResponse},
         HTTPStatus.BAD_GATEWAY: {"model": ApiErrorResponse},
     },
+    dependencies=[Depends(enforce_demo_rate_limit)],
 )
 async def grounded_answer(
     request: GroundedAnswerRequest,
     service: GroundedGenerationServiceDep,
+    session: SessionDep,
     settings: SettingsDep,
 ) -> GroundedAnswerResponse:
+    scoped_ids = await scope_demo_document_ids(
+        request.document_ids, session=session, settings=settings
+    )
     answer = await service.answer(
         query=request.query,
         mode=request.mode,
-        document_ids=request.document_ids or None,
+        document_ids=scoped_ids,
         # The schema's ceiling is absolute; this lets an operator lower it
         # further without redeploying a schema.
         top_k=min(request.top_k, settings.search_top_k_max),
     )
     return _answer_response(answer, rrf_k=settings.rrf_k)
+
+
+def _evidence_items(items: Sequence[GroundedEvidence]) -> list[GroundedEvidenceResponse]:
+    return [
+        GroundedEvidenceResponse(
+            evidence_id=evidence.entry.evidence_id,
+            document_id=evidence.entry.candidate.document_id,
+            document_name=evidence.entry.candidate.document_name,
+            claim_number=evidence.entry.candidate.claim_number,
+            claim_type=evidence.entry.candidate.claim_type,
+            depends_on=list(evidence.entry.candidate.depends_on),
+            source_spans=[
+                GroundedSourceSpanResponse(locator=span.locator, quote=span.quote)
+                for span in evidence.spans
+            ],
+            crosses_pages=evidence.entry.candidate.crosses_pages,
+            fused_rank=evidence.entry.candidate.fused_rank,
+            fused_score=evidence.entry.candidate.fused_score,
+            dense_rank=evidence.entry.candidate.dense_rank,
+            dense_score=evidence.entry.candidate.dense_score,
+            lexical_rank=evidence.entry.candidate.lexical_rank,
+            lexical_score=evidence.entry.candidate.lexical_score,
+        )
+        for evidence in items
+    ]
 
 
 def _answer_response(answer: GroundedAnswer, *, rrf_k: int) -> GroundedAnswerResponse:
@@ -88,30 +126,13 @@ def _answer_response(answer: GroundedAnswer, *, rrf_k: int) -> GroundedAnswerRes
             )
             for statement in answer.statements
         ],
-        evidence=[
-            GroundedEvidenceResponse(
-                evidence_id=evidence.entry.evidence_id,
-                document_id=evidence.entry.candidate.document_id,
-                document_name=evidence.entry.candidate.document_name,
-                claim_number=evidence.entry.candidate.claim_number,
-                claim_type=evidence.entry.candidate.claim_type,
-                depends_on=list(evidence.entry.candidate.depends_on),
-                source_spans=[
-                    GroundedSourceSpanResponse(locator=span.locator, quote=span.quote)
-                    for span in evidence.spans
-                ],
-                crosses_pages=evidence.entry.candidate.crosses_pages,
-                fused_rank=evidence.entry.candidate.fused_rank,
-                fused_score=evidence.entry.candidate.fused_score,
-                dense_rank=evidence.entry.candidate.dense_rank,
-                dense_score=evidence.entry.candidate.dense_score,
-                lexical_rank=evidence.entry.candidate.lexical_rank,
-                lexical_score=evidence.entry.candidate.lexical_score,
-            )
-            for evidence in answer.evidence
-        ],
+        evidence=_evidence_items(answer.evidence),
         insufficient_evidence=answer.insufficient_evidence,
         insufficient_reason=answer.insufficient_reason,
+        answer_status=answer.answer_status,
+        partial_reasons=list(answer.partial_reasons),
+        fallback_reason=answer.fallback_reason,
+        fallback_evidence=_evidence_items(answer.fallback_evidence),
         retrieval=GroundedRetrievalResponse(
             mode=retrieval.mode,
             profile=RetrievalProfileResponse(

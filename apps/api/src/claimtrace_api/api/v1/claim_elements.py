@@ -5,12 +5,13 @@ from __future__ import annotations
 import uuid
 from http import HTTPStatus
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, Response
 
 from claimtrace_api.api.deps import (
     ClaimElementServiceDep,
     ClaimParsingServiceDep,
     SessionDep,
+    require_writable_mode,
 )
 from claimtrace_api.core.errors import AppError, ErrorCode
 from claimtrace_api.db.element_models import ElementDecompositionRun
@@ -47,7 +48,12 @@ _ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
         "existing run with 200 instead of duplicating it. Elements and warnings are "
         "machine-produced review material, not legal conclusions."
     ),
-    responses={HTTPStatus.OK: {"model": ElementDecompositionResponse}, **_ERROR_RESPONSES},
+    responses={
+        HTTPStatus.OK: {"model": ElementDecompositionResponse},
+        HTTPStatus.FORBIDDEN: {"model": ApiErrorResponse},
+        **_ERROR_RESPONSES,
+    },
+    dependencies=[Depends(require_writable_mode)],
 )
 async def decompose_claim_elements(
     document_id: uuid.UUID,

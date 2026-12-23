@@ -9,9 +9,15 @@ from __future__ import annotations
 
 from http import HTTPStatus
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from claimtrace_api.api.deps import ClaimComparisonServiceDep, SettingsDep
+from claimtrace_api.api.deps import (
+    ClaimComparisonServiceDep,
+    SessionDep,
+    SettingsDep,
+    enforce_demo_rate_limit,
+)
+from claimtrace_api.demo.scope import enforce_demo_document_access
 from claimtrace_api.schemas.comparison import (
     ClaimComparisonRequest,
     ClaimComparisonResponse,
@@ -40,16 +46,25 @@ router = APIRouter(prefix="/compare", tags=["comparison"])
     responses={
         HTTPStatus.BAD_REQUEST: {"model": ApiErrorResponse},
         HTTPStatus.NOT_FOUND: {"model": ApiErrorResponse},
+        HTTPStatus.TOO_MANY_REQUESTS: {"model": ApiErrorResponse},
         HTTPStatus.SERVICE_UNAVAILABLE: {"model": ApiErrorResponse},
         HTTPStatus.UNPROCESSABLE_ENTITY: {"model": ApiErrorResponse},
         HTTPStatus.INTERNAL_SERVER_ERROR: {"model": ApiErrorResponse},
     },
+    dependencies=[Depends(enforce_demo_rate_limit)],
 )
 async def compare_claims(
     request: ClaimComparisonRequest,
     service: ClaimComparisonServiceDep,
+    session: SessionDep,
     settings: SettingsDep,
 ) -> ClaimComparisonResponse:
+    await enforce_demo_document_access(
+        request.target_document_id, session=session, settings=settings
+    )
+    await enforce_demo_document_access(
+        request.reference_document_id, session=session, settings=settings
+    )
     outcome = await service.compare(
         target_document_id=request.target_document_id,
         target_claim_number=request.target_claim_number,

@@ -2,8 +2,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ClaimIndexPanel } from "@/components/ClaimIndexPanel";
 import { ClaimWorkspace } from "@/components/ClaimWorkspace";
+import { EnterpriseAddonBadges } from "@/components/EnterpriseAddonBadges";
 import type { PageHighlight } from "@/components/PageViewer";
+import { PocCtaCard } from "@/components/PocCtaCard";
 import { getClaims } from "@/lib/claims";
+import { IS_DEMO_MODE, loadDemoPresets } from "@/lib/demo";
 import {
   formatBytes,
   formatTimestamp,
@@ -28,12 +31,13 @@ export default async function DocumentDetailPage({
 }) {
   const { id } = await params;
   const query = await searchParams;
-  const document = await getDocument(id);
+  const [document, presets] = await Promise.all([getDocument(id), loadDemoPresets()]);
 
   if (document === null) {
     notFound();
   }
 
+  const demoMode = IS_DEMO_MODE || Boolean(presets?.demo_mode);
   const completed = document.status === "completed";
   const [pages, claimSet, indexRun] = completed
     ? await Promise.all([
@@ -48,11 +52,26 @@ export default async function DocumentDetailPage({
 
   return (
     <>
-      <main>
+      <main className={demoMode ? "main-wide" : undefined}>
         <p className="eyebrow">
-          <Link href="/documents">Documents</Link> · Detail
+          <Link href="/documents">{demoMode ? "사전 탑재 문서" : "Documents"}</Link> ·{" "}
+          {demoMode ? "상세 및 원문 검증" : "Detail"}
         </p>
         <h1 className="document-title">{document.original_filename}</h1>
+
+        {completed && (
+          <nav className="context-links" aria-label="이 문서로 바로 실행">
+            <Link href={`/grounded?document=${id}`} className="context-link-pill">
+              이 문서로 근거 Q&A →
+            </Link>
+            <Link href={`/compare?target=${id}`} className="context-link-pill">
+              다른 특허와 청구항 비교 →
+            </Link>
+            <Link href={`/search?document=${id}`} className="context-link-pill">
+              이 문서 청구항 검색 →
+            </Link>
+          </nav>
+        )}
 
         {query.review_error && (
           <p className="notice" data-tone="error" role="status">
@@ -62,22 +81,22 @@ export default async function DocumentDetailPage({
 
         <section className="panel" aria-labelledby="ingestion-heading">
           <div className="panel-header">
-            <h2 id="ingestion-heading">Ingestion</h2>
+            <h2 id="ingestion-heading">{demoMode ? "문서 요약 정보" : "Ingestion"}</h2>
             <span className="badge" data-status={document.status}>
               {document.status}
             </span>
           </div>
 
           <dl className="facts">
-            <Fact label="Pages" value={document.page_count?.toString() ?? "—"} />
+            <Fact label={demoMode ? "페이지" : "Pages"} value={document.page_count?.toString() ?? "—"} />
             <Fact
-              label="Characters"
+              label={demoMode ? "추출 문자 수" : "Characters"}
               value={document.extracted_character_count?.toLocaleString() ?? "—"}
             />
-            <Fact label="Size" value={formatBytes(document.size_bytes)} />
-            <Fact label="Uploaded" value={formatTimestamp(document.created_at)} />
+            <Fact label={demoMode ? "파일 크기" : "Size"} value={formatBytes(document.size_bytes)} />
+            <Fact label={demoMode ? "등록 시각" : "Uploaded"} value={formatTimestamp(document.created_at)} />
             <Fact
-              label="Parser"
+              label={demoMode ? "텍스트 파서" : "Parser"}
               value={
                 document.parser_name
                   ? `${document.parser_name} ${document.parser_version ?? ""}`.trim()
@@ -98,9 +117,10 @@ export default async function DocumentDetailPage({
           documentId={id}
           canIndex={claimSet?.result.status === "completed"}
           indexRun={indexRun}
+          readOnly={demoMode}
         />
 
-        {indexed && (
+        {indexed && !demoMode && (
           <section className="panel" aria-labelledby="analysis-actions-heading">
             <div className="panel-header">
               <h2 id="analysis-actions-heading">Analyze this document</h2>
@@ -119,12 +139,27 @@ export default async function DocumentDetailPage({
           pages={pages}
           claimSet={claimSet}
           initialHighlight={highlight}
+          readOnly={demoMode}
         />
+
+        {demoMode && (
+          <>
+            <section className="panel" aria-label="엔터프라이즈 확장 기능">
+              <div className="panel-header">
+                <h2>엔터프라이즈 확장 기능</h2>
+              </div>
+              <EnterpriseAddonBadges compact />
+            </section>
+            <div style={{ marginTop: "1.5rem" }}>
+              <PocCtaCard compact />
+            </div>
+          </>
+        )}
       </main>
-      <footer>
-        MVP portfolio project. Extracted text and claim structure are shown as
-        stored, without interpretation. ClaimTrace does not provide legal advice and
-        does not determine infringement, validity, or patentability.
+      <footer className={demoMode ? "footer-wide" : undefined}>
+        {demoMode
+          ? "ClaimTrace 라이브 데모 · 추출 원문과 청구항 구조는 저장된 텍스트 그대로 표시되며 법률 자문을 제공하지 않습니다."
+          : "MVP portfolio project. Extracted text and claim structure are shown as stored, without interpretation. ClaimTrace does not provide legal advice and does not determine infringement, validity, or patentability."}
       </footer>
     </>
   );

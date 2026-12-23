@@ -11,9 +11,15 @@ from __future__ import annotations
 
 from http import HTTPStatus
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from claimtrace_api.api.deps import ClaimSearchServiceDep, SettingsDep
+from claimtrace_api.api.deps import (
+    ClaimSearchServiceDep,
+    SessionDep,
+    SettingsDep,
+    enforce_demo_rate_limit,
+)
+from claimtrace_api.demo.scope import scope_demo_document_ids
 from claimtrace_api.schemas.errors import ApiErrorResponse
 from claimtrace_api.schemas.locators import SourceLocator
 from claimtrace_api.schemas.retrieval import (
@@ -42,19 +48,25 @@ router = APIRouter(prefix="/search", tags=["search"])
         "resolved against the stored page text it came from."
     ),
     responses={
+        HTTPStatus.TOO_MANY_REQUESTS: {"model": ApiErrorResponse},
         HTTPStatus.SERVICE_UNAVAILABLE: {"model": ApiErrorResponse},
         HTTPStatus.UNPROCESSABLE_ENTITY: {"model": ApiErrorResponse},
     },
+    dependencies=[Depends(enforce_demo_rate_limit)],
 )
 async def search_claims(
     request: ClaimSearchRequest,
     service: ClaimSearchServiceDep,
+    session: SessionDep,
     settings: SettingsDep,
 ) -> ClaimSearchResponse:
+    scoped_ids = await scope_demo_document_ids(
+        request.document_ids, session=session, settings=settings
+    )
     outcome = await service.search(
         query=request.query,
         mode=request.mode,
-        document_ids=request.document_ids or None,
+        document_ids=scoped_ids,
         # The request model's ceilings are absolute; these settings let an
         # operator lower them further without a redeploy of the schema.
         top_k=min(request.top_k, settings.search_top_k_max),

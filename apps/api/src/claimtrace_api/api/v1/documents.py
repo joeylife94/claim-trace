@@ -6,12 +6,21 @@ import uuid
 from http import HTTPStatus
 from typing import Annotated
 
-from fastapi import APIRouter, File, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from sqlalchemy import func, select
 
-from claimtrace_api.api.deps import IngestionServiceDep, SessionDep, SettingsDep
+from claimtrace_api.api.deps import (
+    IngestionServiceDep,
+    SessionDep,
+    SettingsDep,
+    require_writable_mode,
+)
 from claimtrace_api.core.errors import AppError, ErrorCode
 from claimtrace_api.db.models import Document, DocumentPage
+from claimtrace_api.demo.scope import (
+    enforce_demo_document_access,
+    resolve_demo_allowed_document_ids,
+)
 from claimtrace_api.schemas.documents import (
     DocumentListResponse,
     DocumentPageListResponse,
@@ -46,7 +55,12 @@ _ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
         "Uploading a file whose SHA-256 matches an existing document returns that "
         "document with 200 instead of creating a second copy."
     ),
-    responses={HTTPStatus.OK: {"model": DocumentResponse}, **_ERROR_RESPONSES},
+    responses={
+        HTTPStatus.OK: {"model": DocumentResponse},
+        HTTPStatus.FORBIDDEN: {"model": IngestionErrorResponse},
+        **_ERROR_RESPONSES,
+    },
+    dependencies=[Depends(require_writable_mode)],
 )
 async def upload_document(
     response: Response,
@@ -79,7 +93,8 @@ async def upload_document(
         "endpoint does not accept a replacement upload and does not schedule "
         "background or automatic retries."
     ),
-    responses=_ERROR_RESPONSES,
+    responses={HTTPStatus.FORBIDDEN: {"model": IngestionErrorResponse}, **_ERROR_RESPONSES},
+    dependencies=[Depends(require_writable_mode)],
 )
 async def retry_document(
     document_id: uuid.UUID,
@@ -97,12 +112,21 @@ async def retry_document(
 )
 async def list_documents(
     session: SessionDep,
+    settings: SettingsDep,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> DocumentListResponse:
-    total = await session.scalar(select(func.count()).select_from(Document)) or 0
+    filters = []
+    if settings.demo_mode:
+        allowed_ids = await resolve_demo_allowed_document_ids(session, settings)
+        if not allowed_ids:
+            return DocumentListResponse(items=[], total=0, limit=limit, offset=offset)
+        filters.append(Document.id.in_(allowed_ids))
+
+    total = await session.scalar(select(func.count()).select_from(Document).where(*filters)) or 0
     result = await session.execute(
         select(Document)
+        .where(*filters)
         .order_by(Document.created_at.desc(), Document.id.desc())
         .limit(limit)
         .offset(offset)
@@ -121,8 +145,10 @@ async def list_documents(
     summary="Get a document",
     responses=_ERROR_RESPONSES,
 )
-async def get_document(document_id: uuid.UUID, session: SessionDep) -> DocumentResponse:
-    document = await _require_document(document_id, session)
+async def get_document(
+    document_id: uuid.UUID, session: SessionDep, settings: SettingsDep
+) -> DocumentResponse:
+    document = await _require_document(document_id, session, settings)
     return DocumentResponse.model_validate(document)
 
 
@@ -139,11 +165,12 @@ async def get_document(document_id: uuid.UUID, session: SessionDep) -> DocumentR
 async def list_document_pages(
     document_id: uuid.UUID,
     session: SessionDep,
+    settings: SettingsDep,
     page_number: Annotated[int | None, Query(ge=1, description="Return only this page.")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> DocumentPageListResponse:
-    await _require_document(document_id, session)
+    await _require_document(document_id, session, settings)
 
     filters = [DocumentPage.document_id == document_id]
     if page_number is not None:
@@ -186,7 +213,10 @@ def _page_response(page: DocumentPage) -> DocumentPageResponse:
     )
 
 
-async def _require_document(document_id: uuid.UUID, session: SessionDep) -> Document:
+async def _require_document(
+    document_id: uuid.UUID, session: SessionDep, settings: SettingsDep
+) -> Document:
+    await enforce_demo_document_access(document_id, session=session, settings=settings)
     document = await session.get(Document, document_id)
     if document is None:
         raise AppError(ErrorCode.DOCUMENT_NOT_FOUND, "Document not found.")

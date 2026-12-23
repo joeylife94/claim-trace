@@ -138,9 +138,11 @@ class GroundedAnswerDraft(BaseModel):
     )
     insufficient_evidence: bool = Field(
         description="True when the evidence does not answer the question.",
+        json_schema_extra={"examples": [False]},
     )
     insufficient_reason: InsufficientReason | None = Field(
         description="Required when insufficient_evidence is true; otherwise null.",
+        json_schema_extra={"examples": [None]},
     )
 
     # Note what is deliberately *not* enforced here: the coherence of

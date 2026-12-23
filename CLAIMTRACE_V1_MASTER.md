@@ -1957,3 +1957,24 @@ Read with the 1.5B runs: the larger model did not break grounding rules, and it 
 - The capture against a real Ollama server, in either version.
 - Whether the runner has disk for two Ollama images and two model stores, and whether the 0.17.1 server can pull the current model manifest.
 
+---
+
+## 18. Commercial Read-Only Live Showcase (`V1-DEMO`) — Integrated on `origin/main` (`7291534`)
+
+**Updated:** 2026-12-18  
+**Mode toggle:** `DEMO_MODE=true` (API) / `NEXT_PUBLIC_DEMO_MODE=true` (Web)  
+**Compatibility guarantee:** When `DEMO_MODE=false` and `NEXT_PUBLIC_DEMO_MODE=false` (defaults), the full v1.0 Proof + D3–D8 Controlled Pilot surface (`0001`–`0009`, element decomposition, append-only human reviews, description evidence, analyst Cases, `ComparisonPanel`, retry flow) remains unchanged.
+
+### What was added and merged
+
+- **Read-only demo sandbox (`DEMO_MODE=true`):**
+  - Blocks all mutating v1 endpoints (document upload/retry, claim parse/index, element decomposition, human review submission, description derive/index, Case create/update/delete/grounded persist, and LLM diagnostic generation) with HTTP `403` (`error_code: "demo_mode_read_only"`).
+  - Enforces an in-memory per-IP sliding-window rate limiter (`X-Forwarded-For` / `X-Real-IP` aware, HTTP `429` `rate_limit_exceeded`) on `/api/v1/grounded/answers`, `/api/v1/compare/claims`, `/api/v1/search/claims`, and `/api/v1/search/descriptions`.
+  - Adds read-only preset discovery (`GET /api/v1/demo/presets`) and deterministic verified preset drafts for the 3 showcase scenarios that still pass through live retrieval, `validate_draft()`, and PostgreSQL `SourceResolver`.
+- **Idempotent seeding (`scripts/seed_demo.py`, `make seed-demo`, `make seed-demo-host`):**
+  - Generates deterministic multi-page Korean patent specification PDFs (3 documents, 0 parse warnings, including a page-crossing claim) and supports `--pdf-dir` for real KIPRIS PDFs.
+- **Commercial showcase UI (`NEXT_PUBLIC_DEMO_MODE=true`):**
+  - First-visit 3 one-click preset scenarios (SSR pre-executed), `/compare` side-by-side workspace with sticky split-view `SourceInspectorPanel` (`[start_char, end_char)` highlight via same-origin read-only proxies `/api/documents/[id]/pages` & `/claims`), locked upload area with PoC CTA card (`NEXT_PUBLIC_CONTACT_URL`), and disabled `Enterprise Add-on` badges.
+- **Isolated local Ollama deployment (`docker-compose.yml` `--profile llm`):**
+  - Loopback-only (`127.0.0.1:11434`), bounded concurrency (`OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_NUM_PARALLEL=1`), validated on Firebat CPU with `qwen2.5:3b` (0 external API calls, `hp-ai` completely isolated).
+- **Handoff documentation:** [DEMO_HANDOFF.md](DEMO_HANDOFF.md).

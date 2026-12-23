@@ -109,9 +109,17 @@ export const INITIAL_LLM_STRUCTURED_STATE: LLMStructuredState = {
   prompt: "",
 };
 
+export type GroundedErrorKind =
+  | "network"
+  | "model"
+  | "rate_limit"
+  | "qa_disabled"
+  | "validation";
+
 export type GroundedAnswerState = {
   status: "idle" | "answered" | "error";
   message: string;
+  errorKind?: GroundedErrorKind;
   /** Present only on `status: "answered"`; null while idle or after an error. */
   answer: import("@/lib/grounded").GroundedAnswer | null;
   /** Echoed back so the form keeps what the user asked after a submission. */
@@ -139,4 +147,26 @@ export const INITIAL_SEARCH_STATE: SearchClaimsState = {
   mode: "hybrid",
   documentId: "",
   topK: 10,
+};
+
+export type CompareClaimsState = {
+  status: "idle" | "compared" | "error";
+  message: string;
+  result: import("@/lib/compare").ClaimComparisonResponse | null;
+  targetDocumentId: string;
+  targetClaimNumber: number;
+  referenceDocumentId: string;
+  mode: import("@/lib/search").RetrievalMode;
+  topK: number;
+};
+
+export const INITIAL_COMPARE_STATE: CompareClaimsState = {
+  status: "idle",
+  message: "",
+  result: null,
+  targetDocumentId: "",
+  targetClaimNumber: 1,
+  referenceDocumentId: "",
+  mode: "hybrid",
+  topK: 5,
 };

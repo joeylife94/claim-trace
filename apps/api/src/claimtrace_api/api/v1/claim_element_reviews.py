@@ -5,9 +5,9 @@ from __future__ import annotations
 import uuid
 from http import HTTPStatus
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from claimtrace_api.api.deps import ClaimElementReviewServiceDep
+from claimtrace_api.api.deps import ClaimElementReviewServiceDep, require_writable_mode
 from claimtrace_api.schemas.claim_element_reviews import (
     CreateElementReviewRequest,
     ElementReviewResponse,
@@ -29,7 +29,8 @@ _ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
     "",
     response_model=ElementReviewSnapshotResponse,
     status_code=HTTPStatus.CREATED,
-    responses=_ERROR_RESPONSES,
+    responses={HTTPStatus.FORBIDDEN: {"model": ApiErrorResponse}, **_ERROR_RESPONSES},
+    dependencies=[Depends(require_writable_mode)],
     summary="Record a human review of one exact decomposition run",
     description=(
         "Appends an accepted or needs-correction judgement without changing the "
@@ -48,7 +49,11 @@ async def create_element_review(
 @router.get(
     "",
     response_model=ElementReviewSnapshotResponse,
-    responses={HTTPStatus.NOT_FOUND: {"model": ApiErrorResponse}},
+    responses={
+        HTTPStatus.FORBIDDEN: {"model": ApiErrorResponse},
+        HTTPStatus.NOT_FOUND: {"model": ApiErrorResponse},
+    },
+    dependencies=[Depends(require_writable_mode)],
     summary="Read human review history for one exact decomposition run",
 )
 async def get_element_reviews(

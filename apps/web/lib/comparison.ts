@@ -59,12 +59,17 @@ export type ComparisonOutcome =
 
 export async function compareClaims(
   request: ClaimComparisonRequest,
+  forwardedHeaders: Record<string, string> = {},
 ): Promise<ComparisonOutcome> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}/api/v1/compare/claims`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        ...forwardedHeaders,
+      },
       body: JSON.stringify(request),
       cache: "no-store",
     });

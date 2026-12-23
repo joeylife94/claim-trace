@@ -55,6 +55,8 @@ class ErrorCode(StrEnum):
     GROUNDED_REPAIR_FAILED = "grounded_repair_failed"
     COMPARISON_INVALID_REQUEST = "comparison_invalid_request"
     ELEMENT_DECOMPOSITION_RUN_NOT_FOUND = "element_decomposition_run_not_found"
+    DEMO_MODE_READ_ONLY = "demo_mode_read_only"
+    RATE_LIMIT_EXCEEDED = "rate_limit_exceeded"
     DOCUMENT_NOT_FOUND = "document_not_found"
     STORAGE_FAILURE = "storage_failure"
     INTERNAL_ERROR = "internal_error"
@@ -101,6 +103,8 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.GROUNDED_REPAIR_FAILED: HTTPStatus.BAD_GATEWAY,
     ErrorCode.COMPARISON_INVALID_REQUEST: HTTPStatus.BAD_REQUEST,
     ErrorCode.ELEMENT_DECOMPOSITION_RUN_NOT_FOUND: HTTPStatus.NOT_FOUND,
+    ErrorCode.DEMO_MODE_READ_ONLY: HTTPStatus.FORBIDDEN,
+    ErrorCode.RATE_LIMIT_EXCEEDED: HTTPStatus.TOO_MANY_REQUESTS,
     ErrorCode.DOCUMENT_NOT_FOUND: HTTPStatus.NOT_FOUND,
     ErrorCode.STORAGE_FAILURE: HTTPStatus.INTERNAL_SERVER_ERROR,
     ErrorCode.INTERNAL_ERROR: HTTPStatus.INTERNAL_SERVER_ERROR,

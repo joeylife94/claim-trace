@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from claimtrace_api.api.deps import (
     GroundedGenerationServiceDep,
     SessionDep,
     SettingsDep,
+    require_writable_mode,
 )
 from claimtrace_api.api.v1.grounded import _answer_response
 from claimtrace_api.schemas.cases import (
@@ -38,19 +39,32 @@ from claimtrace_api.services.cases import (
 router = APIRouter(prefix="/cases", tags=["cases"])
 
 
-@router.post("", response_model=CaseResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=CaseResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_writable_mode)],
+)
 async def create_case(payload: CaseCreateRequest, session: SessionDep) -> CaseResponse:
     case = await AnalystCaseService(session=session).create(payload.title)
     return CaseResponse.model_validate(case)
 
 
-@router.get("", response_model=CaseListResponse)
+@router.get(
+    "",
+    response_model=CaseListResponse,
+    dependencies=[Depends(require_writable_mode)],
+)
 async def list_cases(session: SessionDep) -> CaseListResponse:
     items = await AnalystCaseService(session=session).list()
     return CaseListResponse(items=[CaseResponse.model_validate(item) for item in items])
 
 
-@router.get("/{case_id}", response_model=CaseResponse)
+@router.get(
+    "/{case_id}",
+    response_model=CaseResponse,
+    dependencies=[Depends(require_writable_mode)],
+)
 async def get_case(case_id: uuid.UUID, session: SessionDep) -> CaseResponse:
     try:
         case = await AnalystCaseService(session=session).get(case_id)
@@ -65,6 +79,7 @@ async def get_case(case_id: uuid.UUID, session: SessionDep) -> CaseResponse:
 @router.put(
     "/{case_id}/documents/{document_id}",
     response_model=CaseDocumentMutationResponse,
+    dependencies=[Depends(require_writable_mode)],
 )
 async def associate_document(
     case_id: uuid.UUID,
@@ -95,6 +110,7 @@ async def associate_document(
 @router.delete(
     "/{case_id}/documents/{document_id}",
     status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_writable_mode)],
 )
 async def disassociate_document(
     case_id: uuid.UUID,
@@ -121,6 +137,7 @@ async def disassociate_document(
     response_model=CaseGroundedResultResponse,
     status_code=status.HTTP_201_CREATED,
     responses={status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ApiErrorResponse}},
+    dependencies=[Depends(require_writable_mode)],
 )
 async def create_case_grounded_result(
     case_id: uuid.UUID,
@@ -157,6 +174,7 @@ async def create_case_grounded_result(
 @router.get(
     "/{case_id}/grounded-results",
     response_model=CaseGroundedResultListResponse,
+    dependencies=[Depends(require_writable_mode)],
 )
 async def list_case_grounded_results(
     case_id: uuid.UUID,
@@ -177,6 +195,7 @@ async def list_case_grounded_results(
 @router.get(
     "/{case_id}/grounded-results/{result_id}",
     response_model=CaseGroundedResultResponse,
+    dependencies=[Depends(require_writable_mode)],
 )
 async def get_case_grounded_result(
     case_id: uuid.UUID,

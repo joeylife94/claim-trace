@@ -35,10 +35,12 @@ conclusion. It answers what the claim text says, and it says so with a link.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import time
 import uuid
+import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -46,6 +48,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from claimtrace_api.core.config import Settings
 from claimtrace_api.core.errors import AppError, ErrorCode
+from claimtrace_api.demo.presets import build_preset_grounded_draft
 from claimtrace_api.grounding.context import (
     ContextBudget,
     ContextTooLargeError,
@@ -55,6 +58,7 @@ from claimtrace_api.grounding.context import (
 )
 from claimtrace_api.grounding.draft import GroundedAnswerDraft, InsufficientReason
 from claimtrace_api.grounding.evidence import EvidenceCandidate, EvidenceEntry
+from claimtrace_api.grounding.integrity import AnswerStatus, FallbackReason, PartialReason
 from claimtrace_api.grounding.validation import (
     GroundedOutputError,
     GroundedViolation,
@@ -64,7 +68,12 @@ from claimtrace_api.grounding.validation import (
     validate_draft,
 )
 from claimtrace_api.indexing.profile import IndexProfile
-from claimtrace_api.llm.models import GenerationResponse
+from claimtrace_api.llm.models import (
+    FinishReason,
+    GenerationResponse,
+    StructuredOutputMode,
+    TokenUsage,
+)
 from claimtrace_api.retrieval.base import RetrievalMode
 from claimtrace_api.schemas.locators import SourceLocator
 from claimtrace_api.services.claim_search import ClaimSearchService, SearchOutcome, SearchResult
@@ -116,6 +125,68 @@ CITATION_SEMANTICS_NOTE = (
     "the cited text entails the statement."
 )
 
+FALLBACK_MESSAGES: dict[FallbackReason, str] = {
+    FallbackReason.CROSS_DOCUMENT_ATTRIBUTION_CONFLICT: (
+        "생성된 요약에서 서로 다른 문서의 기술 조건이 혼동되어 자동 답변 표시를 중단했습니다. "
+        "아래 문서별 원문 청구항을 직접 확인해 주세요."
+    ),
+    FallbackReason.NUMERIC_OR_OPERATOR_MISMATCH: (
+        "생성된 요약의 수치 또는 비교 조건(이상/초과 등)이 원문 청구항과 일치하지 않아 자동 답변 "
+        "표시를 중단했습니다. 아래 원문 청구항을 직접 확인해 주세요."
+    ),
+    FallbackReason.ROLE_ATTRIBUTION_CONFLICT: (
+        "생성된 요약에서 구성요소별 동작 주체가 원문 청구항과 일치하지 않아 자동 답변 표시를 "
+        "중단했습니다. 아래 원문 청구항을 직접 확인해 주세요."
+    ),
+    FallbackReason.QUESTION_ECHO_DETECTED: (
+        "모델이 질문에 대한 근거 기반 설명을 생성하지 못해 자동 답변 표시를 중단했습니다. "
+        "아래 검색된 원문 청구항을 직접 확인해 주세요."
+    ),
+    FallbackReason.REFUSAL_STATE_CONTRADICTION: (
+        "생성 응답의 보류 판정과 답변 문장이 충돌해 자동 답변 표시를 중단했습니다. "
+        "아래 검색된 원문 청구항을 직접 확인해 주세요."
+    ),
+    FallbackReason.UNSUPPORTED_ENTITY_OR_SUBJECT: (
+        "생성된 요약에 원문 청구항에 존재하지 않는 구성요소 또는 개념이 포함되어 자동 답변 표시를 "
+        "중단했습니다. 아래 검색된 원문 청구항을 직접 확인해 주세요."
+    ),
+}
+
+PARTIAL_REASON_WARNINGS: dict[PartialReason, str] = {
+    PartialReason.MISSING_REQUESTED_NUMERIC_DETAIL: (
+        "질문에서 요구한 기준 수치 또는 경계 조건이 답변 문장에 일부 생략되었을 수 있습니다. "
+        "인용된 원문 청구항의 정확한 수치를 함께 확인하세요."
+    ),
+    PartialReason.MISSING_BOUNDARY_OPERATOR: (
+        "원문 청구항의 경계 비교 표현(이상/초과/이하/미만 등)이 요약 문장에 명시되지 않았습니다. "
+        "인용된 원문 청구항의 정확한 조건 표현을 함께 확인하세요."
+    ),
+    PartialReason.INCOMPLETE_MULTI_DOCUMENT_COVERAGE: (
+        "복수 문서 비교 질문에 대해 일부 문서만 요약되었습니다. 누락된 문서의 검색 원문을 "
+        "함께 제공하므로 원문을 직접 대조해 주세요."
+    ),
+    PartialReason.PARTIAL_EVIDENCE_WITH_LIMITATION: (
+        "검색된 청구항에서 확인된 일부 내용만 포함되었습니다. "
+        "원문 근거와 제한 사유를 함께 확인하세요."
+    ),
+}
+
+#: Per-event-loop semaphore cache bounding concurrent live LLM generations so
+#: single-slot CPU Ollama hosts queue gracefully instead of dropping sockets.
+_GENERATION_SEMAPHORES: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, tuple[int, asyncio.Semaphore]
+] = weakref.WeakKeyDictionary()
+
+
+def _generation_semaphore(limit: int) -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    entry = _GENERATION_SEMAPHORES.get(loop)
+    if entry is None or entry[0] != limit:
+        sem = asyncio.Semaphore(max(1, limit))
+        _GENERATION_SEMAPHORES[loop] = (limit, sem)
+        return sem
+    return entry[1]
+
 
 @dataclass(frozen=True, slots=True)
 class GroundedEvidence:
@@ -154,6 +225,10 @@ class GroundedAnswer:
     #: that never took place.
     generation: GenerationResponse | None
     warnings: tuple[str, ...] = field(default_factory=tuple)
+    answer_status: AnswerStatus = AnswerStatus.VERIFIED
+    partial_reasons: tuple[PartialReason, ...] = field(default_factory=tuple)
+    fallback_reason: FallbackReason | None = None
+    fallback_evidence: tuple[GroundedEvidence, ...] = field(default_factory=tuple)
 
 
 class GroundedGenerationService:
@@ -231,16 +306,58 @@ class GroundedGenerationService:
         if context.catalog.omitted_candidate_count:
             warnings.append(OMITTED_EVIDENCE_WARNING)
 
-        validated, generation, repair_attempts = await self._generate(context)
+        validated, generation, repair_attempts, fallback_reason = await self._generate(
+            context, question=question
+        )
 
         if repair_attempts:
             warnings.append(REPAIR_WARNING)
+        if fallback_reason is not None:
+            warnings.extend(generation.warnings)
+            fallback_entries = _order_entries_by_document(context.catalog.entries)
+            fallback_evidence = await self._resolve_entries(fallback_entries)
+            answer = GroundedAnswer(
+                answer=FALLBACK_MESSAGES[fallback_reason],
+                statements=(),
+                evidence=(),
+                insufficient_evidence=False,
+                insufficient_reason=None,
+                retrieval=_retrieval_context(outcome, context),
+                generation=generation,
+                warnings=tuple(warnings),
+                answer_status=AnswerStatus.EVIDENCE_ONLY_FALLBACK,
+                partial_reasons=(),
+                fallback_reason=fallback_reason,
+                fallback_evidence=fallback_evidence,
+            )
+            self._log(question, scope, answer, started, repair_attempts=repair_attempts)
+            return answer
+
+        assert validated is not None
         if validated.dropped_filler_count:
             warnings.append(FILLER_DROPPED_WARNING)
+        for partial_reason in validated.partial_reasons:
+            warnings.append(PARTIAL_REASON_WARNINGS[partial_reason])
         warnings.extend(generation.warnings)
         warnings.append(CITATION_SEMANTICS_NOTE)
 
-        evidence = await self._resolve_citations(validated)
+        evidence = await self._resolve_entries(validated.cited)
+
+        # When a multi-document comparison answer only covered one document,
+        # also surface the uncovered document's top retrieved claims so the
+        # user can inspect both documents side-by-side in the viewer.
+        extra_fallback_evidence: tuple[GroundedEvidence, ...] = ()
+        if PartialReason.INCOMPLETE_MULTI_DOCUMENT_COVERAGE in validated.partial_reasons:
+            cited_doc_ids = {entry.candidate.document_id for entry in validated.cited}
+            uncovered = tuple(
+                entry
+                for entry in context.catalog.entries
+                if entry.candidate.document_id not in cited_doc_ids
+            )
+            if uncovered:
+                extra_fallback_evidence = await self._resolve_entries(
+                    _order_entries_by_document(uncovered)
+                )
 
         answer = GroundedAnswer(
             answer=_compose_answer(validated),
@@ -251,6 +368,10 @@ class GroundedGenerationService:
             retrieval=_retrieval_context(outcome, context),
             generation=generation,
             warnings=tuple(warnings),
+            answer_status=validated.answer_status,
+            partial_reasons=validated.partial_reasons,
+            fallback_reason=None,
+            fallback_evidence=extra_fallback_evidence,
         )
         self._log(question, scope, answer, started, repair_attempts=repair_attempts)
         return answer
@@ -273,8 +394,8 @@ class GroundedGenerationService:
             raise AppError(ErrorCode.GROUNDED_CONTEXT_TOO_LARGE, error.message) from error
 
     async def _generate(
-        self, context: EvidenceContext
-    ) -> tuple[ValidatedAnswer, GenerationResponse, int]:
+        self, context: EvidenceContext, *, question: str
+    ) -> tuple[ValidatedAnswer | None, GenerationResponse, int, FallbackReason | None]:
         """Generate and validate, with at most the configured repair attempts.
 
         The evidence never changes between attempts. A repair reuses the same
@@ -287,55 +408,128 @@ class GroundedGenerationService:
             max_statement_characters=self._settings.grounded_max_statement_characters,
             max_evidence_ids_per_statement=(self._settings.grounded_max_evidence_ids_per_statement),
         )
+
+        # In DEMO_MODE=true, known showcase preset queries resolve through a
+        # deterministic draft referencing ONLY the live server-issued EV-xxx IDs
+        # in ``context.catalog``. That draft still runs through the exact same
+        # ``validate_draft()`` and live DB ``SourceResolver`` pipeline below.
+        if self._settings.demo_mode:
+            preset_started = time.perf_counter()
+            preset_draft = build_preset_grounded_draft(query=question, context=context)
+            if preset_draft is not None:
+                validated = validate_draft(
+                    preset_draft, catalog=context.catalog, limits=limits, question=question
+                )
+                generation_response = GenerationResponse(
+                    text="",
+                    provider="demo_preset_verified",
+                    model="deterministic-grounded-cache",
+                    model_version="v1-demo",
+                    finish_reason=FinishReason.STOP,
+                    usage=TokenUsage(),
+                    duration_seconds=max(0.001, time.perf_counter() - preset_started),
+                    attempts=1,
+                    structured_output_mode=StructuredOutputMode.NATIVE_JSON_SCHEMA,
+                )
+                return validated, generation_response, 0, None
+
         allowed_repairs = max(0, self._settings.grounded_repair_max_attempts)
         prompt = context.user_prompt
+        sem = _generation_semaphore(self._settings.grounded_max_concurrent_generations)
+        # Single overall request deadline covering semaphore wait + generation +
+        # any bounded repair attempt so Next.js proxy timeout (160s) always
+        # bounds the entire backend turn cleanly.
+        total_budget = float(self._settings.grounded_timeout_seconds)
+        deadline = time.monotonic() + total_budget
 
-        for repair_attempt in range(allowed_repairs + 1):
-            generation = await self._llm.generate_structured(
-                prompt=prompt,
-                output_model=GroundedAnswerDraft,
-                system=context.system_prompt,
-                temperature=self._settings.grounded_temperature,
-                max_output_tokens=self._settings.grounded_max_output_tokens,
-                timeout_seconds=self._settings.grounded_timeout_seconds,
+        try:
+            await asyncio.wait_for(
+                sem.acquire(),
+                timeout=min(30.0, total_budget),
             )
-            try:
-                validated = validate_draft(generation.value, catalog=context.catalog, limits=limits)
-            except GroundedOutputError as error:
-                # Logged with the violation only. The rejected statements, the
-                # offending id, and the evidence never reach a log line: an
-                # invalid answer is still an answer about confidential text.
-                logger.info(
-                    "grounded output rejected",
-                    extra={
-                        "violation": error.violation.value,
-                        "repair_attempt": repair_attempt,
-                        "evidence_count": len(context.catalog),
-                    },
-                )
-                if repair_attempt >= allowed_repairs or not error.is_repairable:
-                    raise self._to_app_error(error, repaired=repair_attempt > 0) from error
-                prompt = context.user_prompt + repair_instruction(
-                    context.catalog, problem=error.feedback
-                )
-                continue
+        except TimeoutError as exc:
+            raise AppError(
+                ErrorCode.LLM_PROVIDER_UNAVAILABLE,
+                "현재 다른 실시간 질의를 처리 중입니다. 잠시 후 다시 시도해 주세요.",
+            ) from exc
 
-            return validated, generation.response, repair_attempt
+        last_fallback_reason: FallbackReason | None = None
+        last_generation: GenerationResponse | None = None
+        try:
+            for repair_attempt in range(allowed_repairs + 1):
+                remaining = deadline - time.monotonic()
+                if remaining < 2.0:
+                    if last_fallback_reason is not None and last_generation is not None:
+                        return None, last_generation, repair_attempt, last_fallback_reason
+                    raise AppError(
+                        ErrorCode.LLM_REQUEST_TIMEOUT,
+                        "로컬 모델 응답 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.",
+                    )
+                generation = await self._llm.generate_structured(
+                    prompt=prompt,
+                    output_model=GroundedAnswerDraft,
+                    system=context.system_prompt,
+                    temperature=self._settings.grounded_temperature,
+                    max_output_tokens=self._settings.grounded_max_output_tokens,
+                    timeout_seconds=remaining,
+                )
+                last_generation = generation.response
+
+                is_final_attempt = repair_attempt >= allowed_repairs
+                try:
+                    validated = validate_draft(
+                        generation.value,
+                        catalog=context.catalog,
+                        limits=limits,
+                        question=question,
+                        require_completeness=not is_final_attempt,
+                    )
+                except GroundedOutputError as error:
+                    if error.fallback_reason is not None:
+                        last_fallback_reason = error.fallback_reason
+                    logger.info(
+                        "grounded output rejected",
+                        extra={
+                            "violation": error.violation.value,
+                            "fallback_reason": (
+                                error.fallback_reason.value if error.fallback_reason else None
+                            ),
+                            "repair_attempt": repair_attempt,
+                            "evidence_count": len(context.catalog),
+                        },
+                    )
+                    if is_final_attempt or not error.is_repairable:
+                        effective_fallback = error.fallback_reason or last_fallback_reason
+                        if effective_fallback is not None:
+                            return (
+                                None,
+                                generation.response,
+                                repair_attempt,
+                                effective_fallback,
+                            )
+                        raise self._to_app_error(error, repaired=repair_attempt > 0) from error
+                    prompt = context.user_prompt + repair_instruction(
+                        context.catalog, problem=error.feedback
+                    )
+                    continue
+
+                return validated, generation.response, repair_attempt, None
+        finally:
+            sem.release()
 
         # Unreachable: the loop either returns or raises on its final pass.
         raise AppError(  # pragma: no cover
             ErrorCode.GROUNDED_OUTPUT_INVALID, "The model did not produce a usable answer."
         )
 
-    async def _resolve_citations(self, validated: ValidatedAnswer) -> tuple[GroundedEvidence, ...]:
-        """Resolve each cited entry's spans against stored page text.
-
-        Every locator for the whole answer is resolved in one pass, then handed
-        back out, so a multi-page claim and a five-claim answer cost the same
-        one query.
-        """
+    async def _resolve_entries(
+        self, entries: Sequence[EvidenceEntry]
+    ) -> tuple[GroundedEvidence, ...]:
+        """Resolve each entry's spans against stored page text in one pass."""
+        if not entries:
+            return ()
         locators: list[SourceLocator] = [
-            span for entry in validated.cited for span in entry.candidate.spans
+            span for entry in entries for span in entry.candidate.spans
         ]
         resolved = await self._resolver.resolve(locators)
 
@@ -351,7 +545,7 @@ class GroundedGenerationService:
                     for span in entry.candidate.spans
                 ),
             )
-            for entry in validated.cited
+            for entry in entries
         )
 
     # -- outcomes -----------------------------------------------------------
@@ -375,6 +569,7 @@ class GroundedGenerationService:
             ),
             generation=None,
             warnings=tuple(warnings),
+            answer_status=AnswerStatus.INSUFFICIENT_EVIDENCE,
         )
 
     @staticmethod
@@ -500,6 +695,17 @@ def _retrieval_context(outcome: SearchOutcome, context: EvidenceContext) -> Retr
         included_evidence_count=len(context.catalog),
         omitted_evidence_count=context.catalog.omitted_candidate_count,
     )
+
+
+def _order_entries_by_document(entries: Sequence[EvidenceEntry]) -> tuple[EvidenceEntry, ...]:
+    """Group entries by document (first-seen order) while preserving rank order within each doc."""
+    grouped: dict[uuid.UUID, list[EvidenceEntry]] = {}
+    for entry in entries:
+        grouped.setdefault(entry.candidate.document_id, []).append(entry)
+    ordered: list[EvidenceEntry] = []
+    for bucket in grouped.values():
+        ordered.extend(bucket)
+    return tuple(ordered)
 
 
 def _compose_answer(validated: ValidatedAnswer) -> str:

@@ -90,26 +90,27 @@ function HighlightedText({
   text: string;
   highlight: PageHighlight | null;
 }) {
-  // Offsets are half-open [start, end) into exactly this stored page text, so
-  // slicing here is the same operation the API's locator describes.
-  if (
-    !highlight ||
-    highlight.start_char >= highlight.end_char ||
-    highlight.end_char > text.length
-  ) {
+  // Offsets are half-open [start, end) Unicode code points matching Python's
+  // str[start_char:end_char] coordinates in SourceLocator.
+  if (!highlight || highlight.start_char < 0 || highlight.start_char >= highlight.end_char) {
+    return <>{text}</>;
+  }
+
+  const codePoints = Array.from(text);
+  if (highlight.end_char > codePoints.length) {
     return <>{text}</>;
   }
 
   return (
     <>
-      {text.slice(0, highlight.start_char)}
+      {codePoints.slice(0, highlight.start_char).join("")}
       <mark
         className="span-highlight"
         ref={(node) => node?.scrollIntoView({ block: "center" })}
       >
-        {text.slice(highlight.start_char, highlight.end_char)}
+        {codePoints.slice(highlight.start_char, highlight.end_char).join("")}
       </mark>
-      {text.slice(highlight.end_char)}
+      {codePoints.slice(highlight.end_char).join("")}
     </>
   );
 }

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { LLMDiagnosticsPanel } from "@/components/LLMDiagnosticsPanel";
+import { IS_DEMO_MODE, loadDemoPresets } from "@/lib/demo";
 import { getLLMStatus, providerStateLabel, type LLMStatus } from "@/lib/llm";
 
 export const dynamic = "force-dynamic";
@@ -7,23 +8,44 @@ export const dynamic = "force-dynamic";
 export default async function LLMPage() {
   // Never throws: an unreachable API is a state this page renders, exactly as an
   // unreachable model server is.
-  const status = await getLLMStatus();
+  const [status, presets] = await Promise.all([getLLMStatus(), loadDemoPresets()]);
+  const demoMode = IS_DEMO_MODE || Boolean(presets?.demo_mode);
 
   return (
     <>
       <main>
         <p className="eyebrow">
-          <Link href="/">ClaimTrace</Link> · LLM
+          <Link href="/">ClaimTrace</Link> · {demoMode ? "로컬 모델 상태" : "LLM"}
         </p>
-        <h1 className="document-title">Local LLM provider</h1>
+        <h1 className="document-title">
+          {demoMode ? "온프레미스 로컬 모델 상태" : "Local LLM provider"}
+        </h1>
         <p className="tagline">
-          Configuration, reachability, and capabilities of the configured local
-          model provider, with development diagnostics for plain and
-          schema-constrained generation. This is infrastructure, not analysis: the
-          model is not connected to claim retrieval.
+          {demoMode
+            ? "읽기 전용 라이브 데모 환경의 로컬 추론 서버 가용 상태입니다. 내부 접속 주소 및 운영자 진단 도구는 비공개로 유지됩니다."
+            : "Configuration, reachability, and capabilities of the configured local model provider, with development diagnostics for plain and schema-constrained generation. This is infrastructure, not analysis: the model is not connected to claim retrieval."}
         </p>
 
-        {status === null ? (
+        {demoMode ? (
+          <section className="panel" aria-labelledby="demo-llm-heading">
+            <div className="panel-header">
+              <h2 id="demo-llm-heading">로컬 모델 상태</h2>
+              <span
+                className="badge"
+                data-tone={status?.available && status?.model_available ? "ok" : "warn"}
+              >
+                {status?.available && status?.model_available ? "정상 동작 중" : "점검 중"}
+              </span>
+            </div>
+            <p className="meta">
+              읽기 전용 라이브 데모 모드에서는 내부 모델 엔드포인트 주소, 타임아웃 구성 및
+              운영자 진단 도구를 노출하지 않습니다.
+            </p>
+            <p style={{ marginTop: "0.75rem" }}>
+              <Link href="/grounded">근거 추적 Q&amp;A로 돌아가기 →</Link>
+            </p>
+          </section>
+        ) : status === null ? (
           <section className="panel">
             <p className="notice" data-tone="error" role="status">
               Could not reach the API. Check that the backend is running.

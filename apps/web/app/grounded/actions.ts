@@ -5,20 +5,12 @@ import {
   GROUNDED_TOP_K_CHOICES,
   MAX_QUESTION_LENGTH,
   askGrounded,
+  buildAnswerStatusMessage,
+  classifyGroundedErrorKo,
 } from "@/lib/grounded";
+import { forwardedClientHeaders } from "@/lib/proxy-headers";
 import { RETRIEVAL_MODES, type RetrievalMode } from "@/lib/search";
 
-/**
- * Ask one grounded question.
- *
- * The bounds checked here mirror the API's, which is the real enforcement point:
- * these exist so a mistyped question produces an immediate, specific message
- * rather than a round trip that comes back as a generic 422.
- *
- * This module exports only async functions - a `"use server"` file may not
- * export anything else, so the state type and its initial value live in
- * `lib/action-state`.
- */
 export async function askGroundedAction(
   _previous: GroundedAnswerState,
   formData: FormData,
@@ -31,36 +23,40 @@ export async function askGroundedAction(
   const echo = { question, mode, documentId, topK };
 
   if (question.trim().length === 0) {
-    return { status: "error", message: "Enter a question.", answer: null, ...echo };
+    return { status: "error", message: "질문을 입력해 주세요.", answer: null, ...echo };
   }
   if (question.length > MAX_QUESTION_LENGTH) {
     return {
       status: "error",
-      message: `Questions are limited to ${MAX_QUESTION_LENGTH} characters.`,
+      message: `질문은 최대 ${MAX_QUESTION_LENGTH}자까지 입력할 수 있습니다.`,
       answer: null,
       ...echo,
     };
   }
 
-  const outcome = await askGrounded({
-    query: question,
-    mode,
-    top_k: topK,
-    document_ids: documentId ? [documentId] : undefined,
-  });
+  const outcome = await askGrounded(
+    {
+      query: question,
+      mode,
+      top_k: topK,
+      document_ids: documentId ? [documentId] : undefined,
+    },
+    await forwardedClientHeaders(),
+  );
 
   if (!outcome.ok) {
-    return { status: "error", message: outcome.detail, answer: null, ...echo };
+    const classified = classifyGroundedErrorKo(null, outcome.errorCode, outcome.detail);
+    return {
+      status: "error",
+      errorKind: classified.kind,
+      message: classified.message,
+      answer: null,
+      ...echo,
+    };
   }
 
   const { answer } = outcome;
-
-  // Insufficient evidence is a successful answer, so it is reported as one.
-  // Rendering it as an error would train a reader to dismiss the most honest
-  // thing this system says.
-  const message = answer.insufficient_evidence
-    ? "The retrieved claims do not answer this question."
-    : `${answer.statements.length} supported statement(s), ${answer.evidence.length} cited claim(s).`;
+  const message = buildAnswerStatusMessage(answer);
 
   return { status: "answered", message, answer, ...echo };
 }

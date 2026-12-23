@@ -5,9 +5,16 @@ from __future__ import annotations
 import uuid
 from http import HTTPStatus
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, Response
 
-from claimtrace_api.api.deps import DescriptionEvidenceServiceDep, SettingsDep
+from claimtrace_api.api.deps import (
+    DescriptionEvidenceServiceDep,
+    SessionDep,
+    SettingsDep,
+    enforce_demo_rate_limit,
+    require_writable_mode,
+)
+from claimtrace_api.demo.scope import scope_demo_document_ids
 from claimtrace_api.schemas.descriptions import (
     DescriptionDerivationResponse,
     DescriptionIndexResponse,
@@ -37,9 +44,11 @@ router = APIRouter(tags=["description evidence"])
     status_code=HTTPStatus.CREATED,
     summary="Derive source-verifiable description segments",
     responses={
+        HTTPStatus.FORBIDDEN: {"model": ApiErrorResponse},
         HTTPStatus.NOT_FOUND: {"model": ApiErrorResponse},
         HTTPStatus.CONFLICT: {"model": ApiErrorResponse},
     },
+    dependencies=[Depends(require_writable_mode)],
 )
 async def derive_description(
     document_id: uuid.UUID,
@@ -58,10 +67,12 @@ async def derive_description(
     status_code=HTTPStatus.CREATED,
     summary="Index persisted description evidence",
     responses={
+        HTTPStatus.FORBIDDEN: {"model": ApiErrorResponse},
         HTTPStatus.NOT_FOUND: {"model": ApiErrorResponse},
         HTTPStatus.CONFLICT: {"model": ApiErrorResponse},
         HTTPStatus.SERVICE_UNAVAILABLE: {"model": ApiErrorResponse},
     },
+    dependencies=[Depends(require_writable_mode)],
 )
 async def index_description(
     document_id: uuid.UUID,
@@ -101,19 +112,25 @@ async def index_description(
         "page-relative source span plus a document-detail URL that opens that exact range."
     ),
     responses={
+        HTTPStatus.TOO_MANY_REQUESTS: {"model": ApiErrorResponse},
         HTTPStatus.SERVICE_UNAVAILABLE: {"model": ApiErrorResponse},
         HTTPStatus.UNPROCESSABLE_ENTITY: {"model": ApiErrorResponse},
     },
+    dependencies=[Depends(enforce_demo_rate_limit)],
 )
 async def search_descriptions(
     request: DescriptionSearchRequest,
     service: DescriptionEvidenceServiceDep,
+    session: SessionDep,
     settings: SettingsDep,
 ) -> DescriptionSearchResponse:
+    scoped_ids = await scope_demo_document_ids(
+        request.document_ids, session=session, settings=settings
+    )
     outcome = await service.search(
         query=request.query,
         mode=request.mode,
-        document_ids=request.document_ids or None,
+        document_ids=scoped_ids,
         top_k=min(request.top_k, settings.search_top_k_max),
         dense_candidate_count=min(
             request.dense_candidate_count, settings.search_candidate_count_max

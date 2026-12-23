@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from claimtrace_api.core.config import Settings
 from claimtrace_api.core.errors import AppError, ErrorCode
 from claimtrace_api.grounding.draft import InsufficientReason
+from claimtrace_api.grounding.integrity import AnswerStatus, FallbackReason
 from claimtrace_api.llm.errors import (
     LLMProviderUnavailableError,
     LLMTimeoutError,
@@ -305,7 +306,25 @@ class TestInsufficientEvidence:
             answer.answer == INSUFFICIENT_MESSAGES[InsufficientReason.EVIDENCE_NOT_SPECIFIC_ENOUGH]
         )
 
-    async def test_a_partial_answer_keeps_its_validated_statements(self):
+    async def test_model_no_retrieved_evidence_is_normalised_when_claims_were_retrieved(self):
+        """Regression test for 2026-12-19 Blind User Test refusal contradiction."""
+        provider = FakeLLMProvider(
+            structured_text=draft_json(
+                [], insufficient_evidence=True, insufficient_reason="no_retrieved_evidence"
+            )
+        )
+        service, _, _ = build_service(provider=provider)
+
+        answer = await service.answer(query=QUESTION, top_k=6)
+
+        assert answer.insufficient_evidence is True
+        assert answer.retrieval.included_evidence_count > 0
+        assert answer.insufficient_reason is InsufficientReason.EVIDENCE_NOT_SPECIFIC_ENOUGH
+        assert (
+            answer.answer == INSUFFICIENT_MESSAGES[InsufficientReason.EVIDENCE_NOT_SPECIFIC_ENOUGH]
+        )
+
+    async def test_conflicting_evidence_with_statements_triggers_evidence_only_fallback(self):
         provider = FakeLLMProvider(
             structured_text=draft_json(
                 [("통신부는 무선 모듈을 포함한다.", ("EV-001",))],
@@ -317,12 +336,29 @@ class TestInsufficientEvidence:
 
         answer = await service.answer(query=QUESTION, top_k=6)
 
-        assert answer.insufficient_evidence is True
-        assert len(answer.statements) == 1
-        assert answer.answer.startswith(
-            INSUFFICIENT_MESSAGES[InsufficientReason.CONFLICTING_EVIDENCE]
+        assert answer.answer_status is AnswerStatus.EVIDENCE_ONLY_FALLBACK
+        assert answer.fallback_reason is FallbackReason.REFUSAL_STATE_CONTRADICTION
+        assert answer.insufficient_evidence is False
+        assert answer.statements == ()
+        assert len(answer.fallback_evidence) >= 1
+
+    async def test_clean_conflicting_evidence_returns_conflicting_status(self):
+        provider = FakeLLMProvider(
+            structured_text=draft_json(
+                [],
+                insufficient_evidence=True,
+                insufficient_reason="conflicting_evidence",
+            )
         )
-        assert "통신부는 무선 모듈을 포함한다." in answer.answer
+        service, _, _ = build_service(provider=provider)
+
+        answer = await service.answer(query=QUESTION, top_k=6)
+
+        assert answer.insufficient_evidence is True
+        assert answer.insufficient_reason is InsufficientReason.CONFLICTING_EVIDENCE
+        assert answer.answer_status is AnswerStatus.CONFLICTING_EVIDENCE
+        assert answer.statements == ()
+        assert answer.answer == INSUFFICIENT_MESSAGES[InsufficientReason.CONFLICTING_EVIDENCE]
 
 
 class TestInvalidModelOutput:
