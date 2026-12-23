@@ -322,9 +322,9 @@ export function classifyGroundedErrorKo(
   if (code === "grounded_generation_unavailable") {
     return {
       kind: "qa_disabled",
-      label: "생성 Q&A 일시 비활성화",
+      label: "AI 답변 미제공",
       message:
-        "현재 운영 정책상 생성형 Q&A 기능이 일시 비활성화되어 있습니다. 검색(/search), 청구항 비교(/compare), 원문 뷰어(/documents)는 정상 이용할 수 있습니다.",
+        "이 데모에서는 AI 답변 기능을 제공하지 않습니다. 청구항 검색(/search), 청구항 비교(/compare), 원문 보기(/documents)는 모두 이용할 수 있습니다.",
     };
   }
   if (status === 429 || code === "rate_limit_exceeded" || code === "demo_rate_limited") {

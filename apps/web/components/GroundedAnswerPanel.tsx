@@ -313,8 +313,12 @@ export function GroundedAnswerPanel({
     void submitQuestion();
   }
 
+  // Nothing on this page can select a citation when answers are off, so the
+  // empty source viewer is left out.
+  const showInspector = !(demoMode && qaDisabled);
+
   return (
-    <div className="workspace-split">
+    <div className={showInspector ? "workspace-split" : undefined}>
       <div className="workspace-main">
         {demoMode && groundedPresets.length > 0 && !qaDisabled && (
           <section className="panel" aria-labelledby="preset-strip-heading">
@@ -359,11 +363,15 @@ export function GroundedAnswerPanel({
             <section className="panel" aria-labelledby="ask-heading">
           <div className="panel-header">
             <h2 id="ask-heading">
-              {demoMode ? "직접 질의 (로컬 온프레미스 AI 실시간 추론)" : "Ask a question"}
+              {demoMode
+                ? qaDisabled
+                  ? "AI 답변 기능 안내"
+                  : "직접 질의 (로컬 온프레미스 AI 실시간 추론)"
+                : "Ask a question"}
             </h2>
             {demoMode && (
               <span className="badge" data-tone={qaDisabled ? "warn" : "info"}>
-                {qaDisabled ? "생성 Q&A 일시 비활성화" : "근거 태그 강제 연결"}
+                {qaDisabled ? "AI 답변 미제공" : "근거 태그 강제 연결"}
               </span>
             )}
           </div>
@@ -371,11 +379,10 @@ export function GroundedAnswerPanel({
           {qaDisabled ? (
             <div className="hallucination-guard-box" role="status" data-qa-disabled="true">
               <p className="hallucination-guard-title">
-                현재 생성형 Q&amp;A 기능이 안전 모드에서 일시 비활성화되어 있습니다
+                이 데모에서는 AI 답변 기능을 제공하지 않습니다
               </p>
               <p className="grounded-limitation">
-                원문 검색, 청구항 교차 비교, 문서별 원문 하이라이트 뷰어는 모두 정상 동작합니다.
-                아래 핵심 기능을 바로 이용해 주세요.
+                청구항 검색, 청구항 교차 비교, 원문 보기는 모두 이용할 수 있습니다.
               </p>
               <div className="badge-row" style={{ marginTop: "0.75rem" }}>
                 <Link href="/search" className="secondary-button">
@@ -517,11 +524,13 @@ export function GroundedAnswerPanel({
         )}
       </div>
 
-      <SourceInspectorPanel
-        selection={isRouteTransitioning ? null : selection}
-        initialPagesByDoc={initialPagesByDoc}
-        emptyHint="답변 문장의 [EV-xxx] 근거 태그를 클릭하면 해당 특허 원문 페이지가 열리고 정확한 문장 구간이 하이라이트됩니다."
-      />
+      {showInspector && (
+        <SourceInspectorPanel
+          selection={isRouteTransitioning ? null : selection}
+          initialPagesByDoc={initialPagesByDoc}
+          emptyHint="답변 문장의 [EV-xxx] 근거 태그를 클릭하면 해당 특허 원문 페이지가 열리고 정확한 문장 구간이 하이라이트됩니다."
+        />
+      )}
     </div>
   );
 }

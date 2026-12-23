@@ -100,6 +100,12 @@ class Settings(BaseSettings):
 
     embedding_batch_size: int = 16
 
+    # Load the model before the API accepts requests. Off by default, because an
+    # installation that never searches should not pay for it. When off, the first
+    # search loads the model on the event loop and every other request, /health
+    # included, waits about ten seconds for it.
+    embedding_preload: bool = False
+
     # The dimension the database column was migrated with. The provider's own
     # dimension is checked against this before anything is written, because a
     # mismatch would otherwise surface as an opaque pgvector error mid-insert.

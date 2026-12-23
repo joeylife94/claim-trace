@@ -81,7 +81,7 @@
 | `LLM_DIAGNOSTICS_ENABLED` | `false` | 공개 데모에서 임의 프롬프트 진단 엔드포인트 완전 차단 |
 
 ### 근거 검색 전용 데모 (생성형 Q&A 비활성화)
-`docker-compose.demo.yml`을 함께 지정하면 `/search`, `/compare`, `/documents`는 그대로 두고 생성형 Q&A만 끕니다. `/grounded`는 안내 배너를 표시하고 `POST /api/v1/grounded/answers`는 `503 grounded_generation_unavailable`을 반환합니다. 기동 순서와 첫 검색 워밍업은 파일 상단 주석을 참고하세요.
+`docker-compose.demo.yml`을 함께 지정하면 `/search`, `/compare`, `/documents`는 그대로 두고 생성형 Q&A만 끕니다. 홈·메뉴·문서 화면에서 Q&A 안내가 빠지고, `/grounded`는 안내 배너를 표시하며, `POST /api/v1/grounded/answers`는 `503 grounded_generation_unavailable`을 반환합니다. `EMBEDDING_PRELOAD=true`라서 API는 임베딩 모델을 불러온 뒤 요청을 받습니다. 기동 순서는 파일 상단 주석을 참고하세요.
 
 ### 리버스 프록시 및 컨테이너 배포 시 주의사항
 1. **실제 클라이언트 IP 전달 필수:** Rate Limiter가 프록시 IP 하나로 묶이지 않도록 Nginx/Caddy에서 `X-Forwarded-For` 또는 `X-Real-IP` 헤더를 `api` 컨테이너까지 전달하세요.
