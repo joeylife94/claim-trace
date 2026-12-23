@@ -1,0 +1,48 @@
+# Evidence-only demo overlay: search, comparison and the source viewer stay on,
+# generated answers are off.
+#
+#   DC="docker compose -f docker-compose.yml -f docker-compose.demo.yml"
+#   $DC build
+#   $DC run --rm api alembic upgrade head
+#   $DC run --rm api python /app/scripts/seed_demo.py
+#   $DC up -d api web
+#
+# Then run one search before showing it to anyone. The first search after an API
+# start loads the embedding model and blocks every other request while it does.
+#
+# GROUNDED_GENERATION_ENABLED is a literal, not ${...}, because .env.example sets
+# it to true and a copied .env would otherwise turn generation back on. It must be
+# set on both services: the API answers 503 from it, and the web app reads it to
+# show the notice on /grounded instead of the question form. The base file does
+# not pass it to web.
+#
+# This is not a deployment manifest: the API still runs with --reload and mounted
+# source from the base file.
+
+# Separate from the base file's "claimtrace", so this never replaces containers or
+# reuses volumes belonging to a stack already running under that name.
+name: claimtrace-demo
+
+services:
+  postgres:
+    ports: !override
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+
+  api:
+    environment:
+      ENVIRONMENT: production
+      DEMO_MODE: "true"
+      GROUNDED_GENERATION_ENABLED: "false"
+    ports: !override
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+
+  web:
+    build:
+      target: production
+      args:
+        NEXT_PUBLIC_DEMO_MODE: "true"
+    environment:
+      NEXT_PUBLIC_DEMO_MODE: "true"
+      GROUNDED_GENERATION_ENABLED: "false"
+    ports: !override
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"

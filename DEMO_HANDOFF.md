@@ -80,6 +80,9 @@
 | `LLM_PROVIDER` | 아래 §3 참고 | 기본 `fake`로도 3대 프리셋은 고품질 동작; 자유 질문 대응 시 실제 LLM 설정 필요 |
 | `LLM_DIAGNOSTICS_ENABLED` | `false` | 공개 데모에서 임의 프롬프트 진단 엔드포인트 완전 차단 |
 
+### 근거 검색 전용 데모 (생성형 Q&A 비활성화)
+`docker-compose.demo.yml`을 함께 지정하면 `/search`, `/compare`, `/documents`는 그대로 두고 생성형 Q&A만 끕니다. `/grounded`는 안내 배너를 표시하고 `POST /api/v1/grounded/answers`는 `503 grounded_generation_unavailable`을 반환합니다. 기동 순서와 첫 검색 워밍업은 파일 상단 주석을 참고하세요.
+
 ### 리버스 프록시 및 컨테이너 배포 시 주의사항
 1. **실제 클라이언트 IP 전달 필수:** Rate Limiter가 프록시 IP 하나로 묶이지 않도록 Nginx/Caddy에서 `X-Forwarded-For` 또는 `X-Real-IP` 헤더를 `api` 컨테이너까지 전달하세요.
 2. **Next.js 프로덕션 이미지 전환:** `apps/web/Dockerfile`은 `dev`와 `production`(`next build` + `output: "standalone"` → `node server.js`) 멀티스테이지를 지원합니다. 공개/라이브 데모 배포 시에는 `WEB_BUILD_TARGET=production`으로 빌드하며, `NEXT_PUBLIC_DEMO_MODE=true`와 `NEXT_PUBLIC_CONTACT_URL`을 빌드 `ARG`로 함께 주입하세요. 개발용 `next dev`를 Tailscale/리버스 프록시 뒤에서 띄울 때는 `NEXT_ALLOWED_DEV_ORIGINS`에 외부 호스트명을 등록해야 `/_next/static/chunks/*.js` 403 차단을 방지할 수 있습니다.
