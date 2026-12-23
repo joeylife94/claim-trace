@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { EnterpriseAddonBadges } from "@/components/EnterpriseAddonBadges";
 import { PocInquiryTemplate } from "@/components/PocInquiryTemplate";
+import { isQaDisabled } from "@/lib/qa";
 
 export const dynamic = "force-dynamic";
 
@@ -108,7 +109,8 @@ export default function PocPage() {
             <h2 id="poc-addons-heading">도입 프로젝트 선택 확장 모듈</h2>
           </div>
           <p className="meta" style={{ marginTop: 0 }}>
-            본 데모에 표시된 기본 검색·근거 Q&amp;A·청구항 교차 비교 외에, 사내 구축 시 도메인
+            본 데모에 표시된{" "}
+            {isQaDisabled() ? "청구항 검색·교차 비교" : "기본 검색·근거 Q&A·청구항 교차 비교"} 외에, 사내 구축 시 도메인
             워크플로우에 맞춰 아래 확장 모듈을 함께 구성할 수 있습니다.
           </p>
           <EnterpriseAddonBadges compact />

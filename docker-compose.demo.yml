@@ -7,9 +7,6 @@
 #   $DC run --rm api python /app/scripts/seed_demo.py
 #   $DC up -d api web
 #
-# Then run one search before showing it to anyone. The first search after an API
-# start loads the embedding model and blocks every other request while it does.
-#
 # GROUNDED_GENERATION_ENABLED is a literal, not ${...}, because .env.example sets
 # it to true and a copied .env would otherwise turn generation back on. It must be
 # set on both services: the API answers 503 from it, and the web app reads it to
@@ -33,6 +30,9 @@ services:
       ENVIRONMENT: production
       DEMO_MODE: "true"
       GROUNDED_GENERATION_ENABLED: "false"
+      # Load the model before serving, so the first visitor's search is not the
+      # one that blocks every other request while it loads.
+      EMBEDDING_PRELOAD: "true"
     ports: !override
       - "127.0.0.1:${API_PORT:-8000}:8000"
 

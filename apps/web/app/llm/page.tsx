@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { LLMDiagnosticsPanel } from "@/components/LLMDiagnosticsPanel";
 import { IS_DEMO_MODE, loadDemoPresets } from "@/lib/demo";
+import { isQaDisabled } from "@/lib/qa";
 import { getLLMStatus, providerStateLabel, type LLMStatus } from "@/lib/llm";
 
 export const dynamic = "force-dynamic";
@@ -42,7 +43,11 @@ export default async function LLMPage() {
               운영자 진단 도구를 노출하지 않습니다.
             </p>
             <p style={{ marginTop: "0.75rem" }}>
-              <Link href="/grounded">근거 추적 Q&amp;A로 돌아가기 →</Link>
+              {isQaDisabled() ? (
+                <Link href="/search">청구항 검색으로 돌아가기 →</Link>
+              ) : (
+                <Link href="/grounded">근거 추적 Q&amp;A로 돌아가기 →</Link>
+              )}
             </p>
           </section>
         ) : status === null ? (

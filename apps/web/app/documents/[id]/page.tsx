@@ -7,6 +7,7 @@ import type { PageHighlight } from "@/components/PageViewer";
 import { PocCtaCard } from "@/components/PocCtaCard";
 import { getClaims } from "@/lib/claims";
 import { IS_DEMO_MODE, loadDemoPresets } from "@/lib/demo";
+import { isQaDisabled } from "@/lib/qa";
 import {
   formatBytes,
   formatTimestamp,
@@ -38,6 +39,7 @@ export default async function DocumentDetailPage({
   }
 
   const demoMode = IS_DEMO_MODE || Boolean(presets?.demo_mode);
+  const qaDisabled = isQaDisabled();
   const completed = document.status === "completed";
   const [pages, claimSet, indexRun] = completed
     ? await Promise.all([
@@ -61,9 +63,11 @@ export default async function DocumentDetailPage({
 
         {completed && (
           <nav className="context-links" aria-label="이 문서로 바로 실행">
-            <Link href={`/grounded?document=${id}`} className="context-link-pill">
-              이 문서로 근거 Q&A →
-            </Link>
+            {!qaDisabled && (
+              <Link href={`/grounded?document=${id}`} className="context-link-pill">
+                이 문서로 근거 Q&A →
+              </Link>
+            )}
             <Link href={`/compare?target=${id}`} className="context-link-pill">
               다른 특허와 청구항 비교 →
             </Link>

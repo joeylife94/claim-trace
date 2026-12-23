@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -49,8 +50,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.claim_parser = KoreanRuleBasedClaimParser()
     # Constructed, not loaded: the real provider reads its weights on first use,
     # so an application with nothing to index never pays for the model and
-    # startup never blocks on half a gigabyte of disk.
+    # startup never blocks on half a gigabyte of disk - unless the deployment
+    # asks for that with EMBEDDING_PRELOAD.
     app.state.embedding_provider = build_embedding_provider(settings)
+    if settings.embedding_preload:
+        await preload_embedding_model(app.state.embedding_provider)
     # Also constructed rather than connected: an unreachable model server must
     # not stop the application from starting, because nothing outside the LLM
     # diagnostics endpoints depends on it. Reachability is reported by
@@ -78,6 +82,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await app.state.llm_provider.aclose()
         await app.state.engine.dispose()
         logger.info("application stopped")
+
+
+async def preload_embedding_model(provider: EmbeddingProvider) -> None:
+    """Load the embedding model by embedding one throwaway string.
+
+    A failure is logged and startup continues: documents stay readable without
+    the model, and a search still reports the problem through its own error.
+    """
+    try:
+        await asyncio.to_thread(provider.embed_query, "warm-up")
+    except EmbeddingError as exc:
+        logger.warning("embedding preload failed", extra={"error_type": type(exc).__name__})
 
 
 def build_embedding_provider(settings: Settings) -> EmbeddingProvider:
