@@ -126,7 +126,13 @@ function CommercialDemoHome({
 }) {
   const allScenarios: DemoScenario[] = presets?.scenarios ?? [];
   const scenarios = qaDisabled
-    ? allScenarios.filter((scenario) => scenario.kind !== "grounded")
+    ? allScenarios
+        .filter((scenario) => scenario.kind !== "grounded")
+        // "시나리오 3 · ..." counts the Q&A scenarios that are not shown here.
+        .map((scenario) => ({
+          ...scenario,
+          badge: scenario.badge.replace(/^시나리오 \d+ · /, ""),
+        }))
     : allScenarios;
   const documents = presets?.documents ?? [];
 
